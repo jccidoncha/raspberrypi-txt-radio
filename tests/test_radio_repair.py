@@ -133,7 +133,8 @@ class RepairTests(unittest.TestCase):
                                  RF24_DATA_RATE=DRIVER.RF24_DATA_RATE)
         with clocked(clock), self.assertRaisesRegex(OSError, "construction"):
             adapter.NrfRadio(pi, module, "tx", "250k")
-        self.assertEqual(seen, [[("write", False)]])
+        # CE low, then the IRQ input setup, must both precede the constructor.
+        self.assertEqual(seen, [[("write", False), ("set_mode", False)]])
         self.assertFalse(any(high for _, high in pi.trace))
         self.assertEqual(pi.closes, [4])
         self.assertTrue(pi.stopped)

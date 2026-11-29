@@ -405,7 +405,15 @@ class FakePi:
         self.payloads = deque()
         self.stopped = False
         self.connected = True
+        self.edge_waits = []
+        self.sleeper = None  # Tests inject Clock.sleep to model the wait duration.
         self.sl = SimpleNamespace(s=SimpleNamespace(settimeout=lambda value: None))
+
+    def wait_for_edge(self, pin, edge, wait_timeout):
+        self.edge_waits.append((pin, edge, wait_timeout))
+        if self.sleeper is not None:
+            self.sleeper(wait_timeout)
+        return False
 
     def set_mode(self, pin, mode):
         self.modes.append((pin, mode))
@@ -591,6 +599,30 @@ class AdapterTests(unittest.TestCase):
             with adapter.open_radio("rx", "2m", True):
                 pass
         factory.assert_called_once_with("127.0.0.1", 8888, show_errors=False)
+
+    def test_receive_waits_on_irq_edge_and_rearms_line(self):
+        pi, clock = FakePi(), Clock()
+        pi.status = 0x40  # RX_DR already asserted by an earlier frame.
+        def wake(seconds):
+            clock.sleep(seconds)
+            pi.payloads.append(b"z" * 32)
+        pi.sleeper = wake
+        with patch("radio_adapter.time.monotonic", clock.now),                 patch("radio_adapter.time.sleep", clock.sleep):
+            with adapter.NrfRadio(pi, FAKE_MODULE, "rx", "250k") as radio:
+                self.assertIn((18, 0), pi.modes)  # IRQ pin is an input.
+                self.assertEqual(radio.receive(0.5), b"z" * 32)
+        self.assertEqual(pi.edge_waits, [(18, 2, 0.02)])  # bounded falling-edge wait
+        self.assertFalse(pi.status & 0x40)  # RX_DR cleared: line re-armed
+
+    def test_receive_timeout_without_irq_edge(self):
+        pi, clock = FakePi(), Clock()
+        pi.sleeper = clock.sleep  # Line stays dead: bounded waits only.
+        with patch("radio_adapter.time.monotonic", clock.now),                 patch("radio_adapter.time.sleep", clock.sleep):
+            with adapter.NrfRadio(pi, FAKE_MODULE, "rx", "250k") as radio:
+                self.assertIsNone(radio.receive(0.05))
+        self.assertTrue(pi.edge_waits)
+        self.assertTrue(all(pin == 18 for pin, _, _ in pi.edge_waits))
+        self.assertLess(clock.now(), 0.1)
 
     def test_cleanup_continues_after_power_down_error(self):
         pi = FakePi()

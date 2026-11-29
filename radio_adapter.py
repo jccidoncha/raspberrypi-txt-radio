@@ -13,6 +13,9 @@ import time
 from transfer import RATE_CODES
 
 CE = 25
+IRQ = 18  # nRF24 IRQ on BCM18/physical12 (MTP PCB); active low, RX_DR wake.
+FALLING_EDGE = 2  # pigpio FALLING_EDGE.
+EDGE_WAIT = 0.02  # Bounded wake: a dead IRQ line degrades to 20 ms polling.
 CHANNEL = 74
 REQUEST_ADDRESS = b"PTX01"
 REPLY_ADDRESS = b"PRX01"
@@ -107,7 +110,8 @@ class _PiIO:
 
     def disconnect(self):
         # pigpio.stop() normally sends on its separate notification socket without
-        # a timeout. No callbacks are used here: shut that socket locally instead.
+        # a timeout. Bounded wait_for_edge is that socket's only user; shut it
+        # down locally instead.
         notify = getattr(self.pi, "_notify", None)
         try:
             if notify is not None:
@@ -123,10 +127,11 @@ class _PiIO:
             self.pi.stop()  # Only local command-socket close remains in 1.78.
 
     def set_mode(self, pin, mode):
-        if pin != CE:
+        if pin == CE:
+            if mode == 1:  # OUTPUT: clear a retained high latch before changing mode.
+                self.write(CE, 0)
+        elif pin != IRQ or mode != 0:  # IRQ is input-only.
             raise ValueError("unapproved GPIO")
-        if mode == 1:  # OUTPUT: clear a retained high latch before changing mode.
-            self.write(CE, 0)
         return self.call(self.pi.set_mode, pin, mode)
 
     def write(self, pin, value):
@@ -156,14 +161,17 @@ class _PiIO:
 
 
 class NrfRadio:
-    def __init__(self, pi, module, role, rate):
+    def __init__(self, pi, module, role, rate, falling_edge=FALLING_EDGE):
         self.pi = pi
         self.io = _PiIO(pi)
         self.driver = None
         self.closed = False
+        self.falling_edge = falling_edge
         try:
             # pigpio.write sets the latch before OUTPUT; set_mode alone does not.
             self.io.write(CE, 0)
+            # Radio IRQ input: receive() wakes on its falling edge (RX_DR).
+            self.io.set_mode(IRQ, 0)
             selected_rate = (module.RF24_DATA_RATE.RATE_250KBPS if rate == "250k"
                              else module.RF24_DATA_RATE.RATE_2MBPS)
             self.driver = module.NRF24(
@@ -195,6 +203,8 @@ class NrfRadio:
                 raise OSError("radio address readback mismatch")
             nrf.flush_rx()
             nrf.flush_tx()
+            # Clear stale RX_DR/TX_DS/MAX_RT so the IRQ line starts deasserted.
+            self._write_register(0x07, 0x70)
             nrf.power_up_rx()
             time.sleep(0.005)  # Power-up settling before enabling CE.
             self.io.enabled = True
@@ -241,6 +251,9 @@ class NrfRadio:
             with self.io.budget(CLEANUP_TIMEOUT):
                 self.driver.unset_ce()
                 self.driver.flush_tx()
+                # Clear TX_DS/MAX_RT from the send: the line must return high or
+                # the next receive would wait for an edge that never comes.
+                self._write_register(0x07, 0x70)
                 self.driver.power_up_rx()
         except BaseException as error:
             # No second cleanup budget or commands on a possibly partial stream.
@@ -264,10 +277,18 @@ class NrfRadio:
                     if ready:
                         recovering = True
                         payload = bytes(self.driver.get_payload())
+                        # Clear RX_DR: re-arms the IRQ line for the next edge.
+                        self._write_register(0x07, 0x40)
                         self.io.check()
                         recovering = False
                         return payload
-                    self.io.sleep(0.002)
+                    # Wake on the radio IRQ falling edge (RX_DR) per the spec's
+                    # configuration guidelines, instead of a sleep poll. The wait
+                    # is bounded by EDGE_WAIT: if the line is unwired or dead the
+                    # loop simply degrades to slow polling and the transfer still
+                    # completes through selective retransmission.
+                    self.io.call(self.pi.wait_for_edge, IRQ, self.falling_edge,
+                                 min(self.io.remaining(), EDGE_WAIT))
         except _DeadlineExpired:
             return None
         except OSError:
@@ -332,4 +353,5 @@ def open_radio(role, rate, hardware_checked=False):
     if not pi.connected:
         pi.stop()
         raise OSError("local pigpiod unavailable at 127.0.0.1:8888")
-    return NrfRadio(pi, nrf24, role, rate)
+    return NrfRadio(pi, nrf24, role, rate,
+                    falling_edge=getattr(pigpio, "FALLING_EDGE", FALLING_EDGE))

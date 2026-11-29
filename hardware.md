@@ -26,7 +26,7 @@ not verified ratings or a reviewed power circuit. Do not energize from this list
 | Radio SCK | 23 | BCM11 / SPI0 SCLK |
 | Radio MOSI | 19 | BCM10 / SPI0 MOSI |
 | Radio MISO | 21 | BCM9 / SPI0 MISO |
-| Radio IRQ | 12 | BCM18; wired on the MTP PCB; software still polls (no interrupt use yet) |
+| Radio IRQ | 12 | BCM18; receive wakes on its falling edge (RX_DR) with a bounded 20 ms polling fallback |
 | AMS1117 VIN+ | 2 | Diagram's 5 V rail input |
 | AMS1117 GND | 6 | Common ground, also radio GND |
 | Radio VCC | via regulator | Diagram's fixed 3.3 V VOUT+ |
@@ -46,7 +46,7 @@ table above exactly; differences and additions:
 
 | Signal | Pi physical pin | BCM | Notes |
 | --- | --- | --- | --- |
-| Radio IRQ | 12 | 18 | Wired on the PCB; software keeps polling |
+| Radio IRQ | 12 | 18 | Wired on the PCB; receive waits on its falling edge (RX_DR), bounded polling fallback |
 | Red LED | 18 | 24 | Discrete LED via 330 ohm on screw terminal J4, cathode to GND |
 | Green LED | 32 | 12 | Same, terminal J5 |
 | Blue LED | 36 | 16 | Same, terminal J5 |
@@ -56,8 +56,11 @@ table above exactly; differences and additions:
 The PCB also exposes an external 6-pin radio header (J13: MOSI/MISO/SCLK/CE/
 CSN/GND), power test headers and a bridged jumper JP1 connecting the boost
 output to the 5 V rail. `quick_mode.py` and `rgb_test.py` use the BCM numbers
-above. Interrupt-driven reception and the SWITCH_MODE input are deliberate
-follow-ups, not wired into the code in this revision.
+above. The SWITCH_MODE input is a deliberate follow-up, not wired into the
+code in this revision. Interrupt-driven reception (added after this PCB was
+adopted) waits on the IRQ falling edge and re-arms the line by clearing RX_DR
+after every payload read; the bounded wait keeps an unwired or dead IRQ line
+working as slow polling. Edge timing on real hardware is unverified.
 
 Radio supply is intended to be **3.3 V**, never the Pi 5 V rail directly. Amplified
 module current, decoupling, regulator stability under load and antenna connection
