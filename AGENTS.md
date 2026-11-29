@@ -43,7 +43,8 @@ actual modules, amplified 3.3 V supply and antennas remain uninspected.
 The owner confirms the MTP PCB as the definitive hardware for both units
 (2026-11-29). RGB red/green/blue are BCM24/12/16, physical18/32/36, discrete
 active-high LEDs, each 330 ohms on screw terminals; button BCM20/physical38
-goes to GND. Radio IRQ is wired to BCM18/physical12; software still polls.
+goes to GND. Radio IRQ is wired to BCM18/physical12; receive waits on its falling edge
+(RX_DR) with a bounded polling fallback.
 SWITCH_MODE on BCM21/physical40 is reserved and not read by software.
 The earlier BCM17/27/22 + BCM23 layout is superseded; see hardware.md. No color meanings, button behavior
 or physical LED activation is authorized. Python version remains unknown.
