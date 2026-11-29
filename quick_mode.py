@@ -335,9 +335,9 @@ def exclusive_radio():
 
 
 class ButtonLed:
-    """Common-cathode BCM17(R)/27(G)/22(B) RGB and BCM23/GND button."""
-    PINS = (17, 27, 22)
-    BUTTON = 23
+    """MTP PCB discrete LEDs (330 ohm to GND): BCM24(R)/12(G)/16(B); button BCM20/GND."""
+    PINS = (24, 12, 16)
+    BUTTON = 20
     DEBOUNCE = 0.05
     BLINK_INTERVAL = 0.25
     ACTIVITY_MIN_INTERVAL = 0.04
@@ -497,7 +497,7 @@ def radio_main(argv):
     parser.add_argument("--hardware-checked", action="store_true", required=True,
                         help="attest reviewed module, power, wiring and antenna checks")
     parser.add_argument("--button-led", action="store_true",
-                        help="TX/RX: common-GND RGB BCM17/27/22 and button BCM23/GND")
+                        help="TX/RX: MTP PCB RGB BCM24/12/16 and button BCM20/GND")
     parser.add_argument("--batch", action="store_true",
                         help="enable directory/large-file mode, air compression and interactive LEDs")
     parser.add_argument("--auto-finish", action="store_true",

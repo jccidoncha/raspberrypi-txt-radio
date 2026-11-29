@@ -95,10 +95,10 @@ Re-running RX against an existing destination fails; nothing is overwritten.
 
 ## Optional TX button and RGB (review proposal)
 
-The common RGB connection is GND, as confirmed by the owner. Intended BCM pins
-match `rgb_test.py`: red17/green27/blue22, each with its own 330 ohm resistor;
-button23 to GND with internal pull-up. Verify physical wiring first. This mode
-is common-cathode only, not an automatic polarity detector. Radio CE remains25,
+The MTP PCB wires three discrete LEDs through 330 ohm resistors on screw
+terminals, cathodes to GND: red24/green12/blue16 (BCM), matching `rgb_test.py`;
+button20 to GND with internal pull-up. Verify physical wiring first. This mode
+is active-high only, not an automatic polarity detector. Radio CE remains25,
 not22. `rgb_test.py` stays an unchanged standalone light test; do not run it
 alongside this mode or import it. No gpiozero dependency is added to quick mode.
 
