@@ -319,6 +319,13 @@ class FileCliTests(unittest.TestCase):
                              "--hardware-checked"]), 1)
                 opening.assert_not_called()
 
+    def test_cstp24_limit_admits_files_above_1mib(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "big.txt"
+            path.write_bytes(b"a" * (t.MAX_BYTES + 1))
+            self.assertEqual(len(quick_mode.read_txt(
+                path, limit=quick_mode.CSTP24_MAX_BYTES)), t.MAX_BYTES + 1)
+
     def test_fifo_and_oversized_input_fail(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "data.txt"

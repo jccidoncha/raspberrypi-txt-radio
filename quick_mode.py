@@ -16,6 +16,10 @@ import zlib
 
 import cstp24
 import transfer
+# CSTP-24 transfers chunk from memory, so a host-side cap still applies; the
+# legacy PT/1 wire format itself caps at transfer.MAX_BYTES (1 MiB).
+CSTP24_MAX_BYTES = 64 * 1024 * 1024
+
 from transfer import (MAX_BYTES, TOTAL_TIMEOUT, RECEIPT_LINGER,
                       crc32, decode, encode, receive_v1, send_v1,
                       unpack_packet, expected_reply, START, DATA, FINISH)
@@ -161,20 +165,20 @@ class LoggedRxRadio:
         return frame
 
 
-def read_txt(path):
+def read_txt(path, limit=MAX_BYTES):
     if path.suffix.lower() != ".txt":
         raise ValueError("input must be a .txt file")
     descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
     with os.fdopen(descriptor, "rb") as source:
         if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
             raise ValueError("input must be a regular local file")
-        data = source.read(MAX_BYTES + 1)
-    if len(data) > MAX_BYTES:
-        raise ValueError("file exceeds 1 MiB limit")
+        data = source.read(limit + 1)
+    if len(data) > limit:
+        raise ValueError("file exceeds {} MiB limit".format(limit // (1024 * 1024)))
     return data
 
 
-def load_tx_payload(path, batch=False, compress=False):
+def load_tx_payload(path, batch=False, compress=False, limit=MAX_BYTES):
     if path.is_dir():
         if not batch:
             txt_files = sorted(
@@ -182,7 +186,7 @@ def load_tx_payload(path, batch=False, compress=False):
                 if p.is_file() and p.suffix.lower() == ".txt" and not p.name.startswith(".")
             )
             if len(txt_files) == 1:
-                raw = read_txt(txt_files[0])
+                raw = read_txt(txt_files[0], limit)
                 return maybe_compress(raw, compress), [txt_files[0].name]
             raise ValueError("input must be a .txt file (or pass --batch for directories)")
         txt_files = sorted(
@@ -195,15 +199,16 @@ def load_tx_payload(path, batch=False, compress=False):
         names = []
         for f in txt_files:
             raw_name = f.name.encode("utf-8")
-            file_bytes = read_txt(f)
+            file_bytes = read_txt(f, limit)
             parts.extend([len(raw_name).to_bytes(2, "big"), raw_name,
                           len(file_bytes).to_bytes(4, "big"), file_bytes])
             names.append(f.name)
         payload = maybe_compress(b"".join(parts), compress)
-        if len(payload) > MAX_BYTES:
-            raise ValueError("combined directory payload exceeds 1 MiB limit")
+        if len(payload) > limit:
+            raise ValueError("combined directory payload exceeds {} MiB limit".format(
+                limit // (1024 * 1024)))
         return payload, names
-    raw = read_txt(path)
+    raw = read_txt(path, limit)
     return maybe_compress(raw, compress), [path.name]
 
 
@@ -406,7 +411,7 @@ class ButtonLed:
         if now - self._last_activity_toggle >= self.ACTIVITY_MIN_INTERVAL:
             self._blue_state = not self._blue_state
             try:
-                self._call(self.pi.write, 22, 1 if self._blue_state else 0)
+                self._call(self.pi.write, self.PINS[2], 1 if self._blue_state else 0)
             except Exception:
                 pass
             self._last_activity_toggle = now
@@ -514,8 +519,12 @@ def radio_main(argv):
             _enable_field_optimizations()
             args.button_led = True
         if args.role == "tx":
+            # PT/1's wire format caps at 1 MiB; CSTP-24 chunks any size but the
+            # sender stages in memory, so it gets a larger host-side cap.
+            limit = MAX_BYTES if args.legacy_pt1 else CSTP24_MAX_BYTES
             content, names = load_tx_payload(args.file, batch=args.batch,
-                                             compress=args.batch and args.legacy_pt1)
+                                             compress=args.batch and args.legacy_pt1,
+                                             limit=limit)
             output = None
             console("TXT loaded: {} ({} bytes)".format(args.file, len(content)))
         else:

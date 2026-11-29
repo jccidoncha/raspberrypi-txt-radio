@@ -170,6 +170,40 @@ class UsbAutorunTests(unittest.TestCase):
             self._cycle({}, radio_code=1)
         self.assertFalse((self.root / "usb" / "received").exists())
 
+    def _write_partial(self, chunks, valid_state=True):
+        state_rx = self.root / "state" / "rx"
+        state_rx.mkdir(parents=True, exist_ok=True)
+        payload = b"0123456789abcdef" * 512  # 8192 bytes
+        (state_rx / "rx_0001.txt.cstp-part").write_bytes(payload[:chunks * 4096 + 100])
+        import cstp24
+        record = cstp24.state_record(10 * 4096, 1234, chunks)
+        (state_rx / "rx_0001.txt.cstp-state").write_bytes(
+            record if valid_state else b"corrupt-corrupt-corrupt")
+
+    def test_rx_failure_exports_verified_prefix(self):
+        self._write_partial(chunks=2)  # 100 uncheckpointed tail bytes are dropped
+        with self.assertRaises(ua.FlowError):
+            self._cycle({}, radio_code=1)
+        exported = self.root / "usb" / "received" / "rx_0001.partial.txt"
+        self.assertEqual(exported.read_bytes(), b"0123456789abcdef" * 512)
+        # The checkpoint stays: a later resume is still possible.
+        self.assertTrue((self.root / "state" / "rx" / "rx_0001.txt.cstp-part").exists())
+
+    def test_rx_failure_with_corrupt_state_exports_nothing(self):
+        self._write_partial(chunks=2, valid_state=False)
+        with self.assertRaises(ua.FlowError):
+            self._cycle({}, radio_code=1)
+        self.assertFalse((self.root / "usb" / "received").exists())
+
+    def test_partial_export_never_overwrites_and_dedupes(self):
+        self._write_partial(chunks=2)
+        with self.assertRaises(ua.FlowError):
+            self._cycle({}, radio_code=1)
+        with self.assertRaises(ua.FlowError):
+            self._cycle({}, radio_code=1)  # identical prefix: exported once
+        received = list((self.root / "usb" / "received").iterdir())
+        self.assertEqual([p.name for p in received], ["rx_0001.partial.txt"])
+
     def test_find_usb_requests_tree_output(self):
         import json
         with mock.patch.object(ua, "run") as fake:

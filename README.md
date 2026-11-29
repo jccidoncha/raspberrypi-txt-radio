@@ -183,6 +183,9 @@ protocol.
   follow-up. Host tests cover framing, the compression guard, selective
   retransmission, CRC-failure retry, resume, duplicate-START re-ACK and abort.
   No hardware timing (T_ACK_WAIT 15 ms, T_GAP 5 ms) is validated yet.
+  The sender stages the payload in memory, so a host-side cap of 64 MiB
+  applies (`--legacy-pt1` keeps the 1 MiB PT/1 wire cap); the spec's uint64
+  sizes allow more once streaming replaces in-memory staging.
 
 ## PT/1 wire contract (legacy, superseded by CSTP-24)
 
@@ -285,6 +288,13 @@ probe runner explicitly. The three independent findings are addressed by this
 local repair; these author checks do not constitute another independent review.
 No further audit round is performed. No reference
 material or preliminary notes belong in a commit. No push or merge.
+
+If a CSTP-24 transfer is interrupted (timeout, abort, power cut), the
+receiver's verified continuous prefix is exported to the RX stick as
+`<stick>/received/<name>.partial.txt` on the next cycle; the `.cstp-part`
+checkpoint stays on the SD so a later session can still resume to completion.
+A missing or corrupt checkpoint exports nothing: unverifiable bytes never
+leave the SD.
 
 ## Unattended USB flow (usb_autorun.py)
 

@@ -15,10 +15,14 @@ import subprocess
 import sys
 import time
 
+import cstp24
+
 REPO = Path(__file__).resolve().parent
 MOUNT = Path(os.environ.get("PT_MOUNT", "/mnt/pt-usb"))
 STATE = Path(os.environ.get("PT_STATE", "/var/lib/pt-radio"))
-MAX_BYTES = 1024 * 1024
+# Staging cap for the stick copy; the radio layer enforces the stricter
+# protocol cap (1 MiB for legacy PT/1, 64 MiB for CSTP-24 in-memory staging).
+MAX_STAGED_BYTES = 64 * 1024 * 1024
 ALLOWED_FS = ("vfat", "exfat", "ext2", "ext3", "ext4")
 RECEIVED_DIR = "received"
 LED_HOLD = 10.0
@@ -139,11 +143,68 @@ def stage_tx(usb_file, stage_dir):
     for old in stage_dir.iterdir():
         if old.is_file():
             old.unlink()
-    if usb_file.stat().st_size > MAX_BYTES:
-        raise FlowError("TXT exceeds 1 MiB limit")
+    if usb_file.stat().st_size > MAX_STAGED_BYTES:
+        raise FlowError("TXT exceeds 64 MiB staging limit")
     target = stage_dir / "tx.txt"
     copy_new_verified(usb_file, target)
     return target
+
+
+def verified_prefix_bytes(part):
+    """Verified continuous prefix length of a .cstp-part file, from its
+    checkpoint. Chunks commit in order only after CRC verification, so the
+    prefix up to next_chunk_index * 4096 (clamped to the actual size, which
+    drops an uncheckpointed crash tail) is certified-correct content. None
+    when the checkpoint is missing or corrupt: unverifiable bytes never
+    leave the SD."""
+    state = part.with_name(part.name[:-len(".cstp-part")] + ".cstp-state")
+    try:
+        parsed = cstp24.parse_state(state.read_bytes())
+    except OSError:
+        return None
+    if parsed is None:
+        return None
+    verified = min(parsed[2] * cstp24.CHUNK_BYTES, part.stat().st_size)
+    return verified if verified > 0 else None
+
+
+def export_partials(device, rx_dir):
+    """Copy the verified prefix of every interrupted transfer to the stick as
+    <stick>/received/<name>.partial.txt, so a stopped run still scores its
+    correct continuous prefix. Same guard as deliver_pending: RX sticks only,
+    nothing is ever overwritten, and the .cstp-part stays for a later resume.
+    Best effort: problems are logged, never raised."""
+    try:
+        rx_dir = Path(rx_dir)
+        parts = [p for p in sorted(rx_dir.glob("*.cstp-part"))
+                 if verified_prefix_bytes(p) is not None]
+        if not parts:
+            return
+        mount_usb(device)
+        if root_txt_files(MOUNT):
+            unmount_usb()
+            raise FlowError("stick has a root .txt; not delivering partials to a TX stick")
+        remount_rw()
+        try:
+            for part in parts:
+                verified = verified_prefix_bytes(part)
+                staging = part.with_name(part.name + ".export-tmp")
+                with part.open("rb") as source, staging.open("wb") as target:
+                    target.write(source.read(verified))
+                try:
+                    stem = part.name[:-len(".cstp-part")]
+                    if stem.endswith(".txt"):
+                        stem = stem[:-len(".txt")]
+                    target = save_to_usb(staging, MOUNT,
+                                         name="{}.partial.txt".format(stem))
+                    log("verified prefix on USB: {}/{} ({} bytes)".format(
+                        RECEIVED_DIR, target.name, verified))
+                finally:
+                    staging.unlink(missing_ok=True)
+        finally:
+            unmount_usb()
+    except Exception as error:
+        log("partial export skipped: {}".format(error))
 
 
 def next_rx_path(rx_dir):
@@ -156,7 +217,7 @@ def next_rx_path(rx_dir):
     return rx_dir / "rx_{:04d}.txt".format(number)
 
 
-def save_to_usb(received, usb_root):
+def save_to_usb(received, usb_root, name=None):
     """Copy a received file into <usb>/received/. Identical content already there
     counts as done; a different file never gets overwritten. Returns the USB path."""
     out = Path(usb_root) / RECEIVED_DIR
@@ -167,10 +228,17 @@ def save_to_usb(received, usb_root):
         if (not existing.name.startswith(".") and existing.is_file()
                 and not existing.is_symlink() and same_bytes(received, existing)):
             return existing
-    number = 1
-    while os.path.lexists(out / "rx_{:04d}.txt".format(number)):
-        number += 1
-    target = out / "rx_{:04d}.txt".format(number)
+    if name is not None:
+        target = out / name
+        number = 2
+        while os.path.lexists(target):
+            target = out / "{}_{}.txt".format(name[:-len(".txt")], number)
+            number += 1
+    else:
+        number = 1
+        while os.path.lexists(out / "rx_{:04d}.txt".format(number)):
+            number += 1
+        target = out / "rx_{:04d}.txt".format(number)
     copy_new_verified(received, target)
     return target
 
@@ -257,10 +325,14 @@ def cycle(device):
     if pending_files(rx_dir):
         log("delivering earlier received file(s) first; no radio this round")
         deliver_pending(device, rx_dir)
+        export_partials(device, rx_dir)
         return True
     received = next_rx_path(rx_dir)
     if run_radio("rx", received, rate, extra) != 0 or not received.exists():
-        raise FlowError("RX failed; nothing saved")
+        # An interrupted run still leaves its verified prefix in .cstp-part;
+        # put it on the stick before reporting the failure.
+        export_partials(device, rx_dir)
+        raise FlowError("RX failed; verified partial prefix (if any) is on the stick")
     device = find_usb()
     if device is None:
         raise FlowError("USB removed before delivery; file kept on SD and delivered on next stick")
