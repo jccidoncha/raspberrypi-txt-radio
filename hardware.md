@@ -26,7 +26,7 @@ not verified ratings or a reviewed power circuit. Do not energize from this list
 | Radio SCK | 23 | BCM11 / SPI0 SCLK |
 | Radio MOSI | 19 | BCM10 / SPI0 MOSI |
 | Radio MISO | 21 | BCM9 / SPI0 MISO |
-| Radio IRQ | none shown | Unconnected; polling proposed |
+| Radio IRQ | 12 | BCM18; wired on the MTP PCB; software still polls (no interrupt use yet) |
 | AMS1117 VIN+ | 2 | Diagram's 5 V rail input |
 | AMS1117 GND | 6 | Common ground, also radio GND |
 | Radio VCC | via regulator | Diagram's fixed 3.3 V VOUT+ |
@@ -36,14 +36,44 @@ label NFR24L01 and trace crossings do not establish actual module pinout. Verify
 against labelled hardware. [Raspberry Pi hardware/SPI documentation](https://www.raspberrypi.com/documentation/computers/raspberry-pi.html#serial-peripheral-interface-spi)
 supports the SPI0 mapping; it does not verify this wiring.
 
+## MTP PCB (owner-confirmed final hardware, 2026-11-29)
+
+The owner confirms the MTP KiCad design as the definitive hardware for both
+units. It is a Pi Zero HAT carrying the nRF24L01+PA+LNA, an AMS1117 3.3 V
+regulator for the radio (10 uF + 100 nF decoupling), an MT3608 boost stage,
+and a battery path with polyfuse and switch. The SPI/CE wiring matches the
+table above exactly; differences and additions:
+
+| Signal | Pi physical pin | BCM | Notes |
+| --- | --- | --- | --- |
+| Radio IRQ | 12 | 18 | Wired on the PCB; software keeps polling |
+| Red LED | 18 | 24 | Discrete LED via 330 ohm on screw terminal J4, cathode to GND |
+| Green LED | 32 | 12 | Same, terminal J5 |
+| Blue LED | 36 | 16 | Same, terminal J5 |
+| Button | 38 | 20 | To GND with internal pull-up, terminal J3 |
+| SWITCH_MODE | 40 | 21 | To GND, terminal J2; reserved: software does not read it yet |
+
+The PCB also exposes an external 6-pin radio header (J13: MOSI/MISO/SCLK/CE/
+CSN/GND), power test headers and a bridged jumper JP1 connecting the boost
+output to the 5 V rail. `quick_mode.py` and `rgb_test.py` use the BCM numbers
+above. Interrupt-driven reception and the SWITCH_MODE input are deliberate
+follow-ups, not wired into the code in this revision.
+
 Radio supply is intended to be **3.3 V**, never the Pi 5 V rail directly. Amplified
 module current, decoupling, regulator stability under load and antenna connection
 require review. The [AMS1117 family datasheet](http://www.ams-semitech.com/attachments/File/AMS1117_20120314.pdf)
 does not establish the installed board's variant, thermal margin, capacitors or
 load capacity. Battery, charger, boost and protection wiring are absent from the
-reviewed evidence; the diagram is not an instruction to power the build.
+reviewed evidence; the diagram is not an instruction to power the build. The
+MTP PCB section above supersedes this paragraph for the definitive units: the
+board carries the regulator, boost stage, polyfuse and battery switch, still
+not energized or load-tested here.
 
 ## New owner RGB/button image: intended connections only
+
+Superseded on 2026-11-29 by the owner-confirmed MTP PCB section above: the PCB
+moves the LEDs to BCM24/12/16 and the button to BCM20, and replaces the
+common-cathode question with discrete active-high LEDs on screw terminals.
 
 | Item | Pi physical pin | Intended connection |
 | --- | --- | --- |

@@ -40,9 +40,12 @@ No secrets in code, logs or PRs. No copied upstream code without license clearan
 Owner confirmed Raspberry Pi Zero W V1.1 on 2026-10-30. Schematic indicates an nRF24L01-family target and SPI0 with CE=BCM25, CSN=BCM8.
 Catalogue ASIN B0DRYRC5BX identifies SopwMap Sop-155 nRF24L01+PA+LNA SMA modules;
 actual modules, amplified 3.3 V supply and antennas remain uninspected.
-Intended RGB red/green/blue are BCM17/27/22, physical11/13/15, each 330 ohms;
-common GND physical9 is valid only if common-cathode, not yet confirmed.
-Button BCM23/physical16 goes to GND physical14. No color meanings, button behavior
+The owner confirms the MTP PCB as the definitive hardware for both units
+(2026-11-29). RGB red/green/blue are BCM24/12/16, physical18/32/36, discrete
+active-high LEDs, each 330 ohms on screw terminals; button BCM20/physical38
+goes to GND. Radio IRQ is wired to BCM18/physical12; software still polls.
+SWITCH_MODE on BCM21/physical40 is reserved and not read by software.
+The earlier BCM17/27/22 + BCM23 layout is superseded; see hardware.md. No color meanings, button behavior
 or physical LED activation is authorized. Python version remains unknown.
 TXT source is a local folder on the Pi SD card; require an
 explicit path argument rather than inventing a fixed path. Wiring is intended, not

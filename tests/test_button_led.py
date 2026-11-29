@@ -62,15 +62,15 @@ import quick_mode
         pi = FakeGPIO()
         with self.opened(pi), patch.object(q.metadata, 'version', return_value='1.78'):
             with q.ButtonLed() as ui:
-                for pin in (17, 27, 22):
+                for pin in (24, 12, 16):
                     self.assertLess(pi.actions.index(('write', pin, 0)),
                                     pi.actions.index(('mode', pin, 1)))
                 ui.color((0, 0, 1))
-                self.assertEqual(pi.actions[-4:], [('write',17,0), ('write',27,0),
-                                                  ('write',22,0), ('write',22,1)])
-            self.assertEqual(pi.actions[-4:], [('write',17,0), ('write',27,0),
-                                              ('write',22,0), ('stop',)])
-            self.assertIn(('pull',23,2), pi.actions)
+                self.assertEqual(pi.actions[-4:], [('write',24,0), ('write',12,0),
+                                                  ('write',16,0), ('write',16,1)])
+            self.assertEqual(pi.actions[-4:], [('write',24,0), ('write',12,0),
+                                              ('write',16,0), ('stop',)])
+            self.assertIn(('pull',20,2), pi.actions)
 
     def test_startup_failure_cleans_partial_outputs(self):
         pi = FakeGPIO()
@@ -79,7 +79,7 @@ import quick_mode
             with self.assertRaises(OSError):
                 with q.ButtonLed():
                     self.fail('must not enter')
-        self.assertEqual(pi.actions[-2:], [('write',17,0), ('stop',)])
+        self.assertEqual(pi.actions[-2:], [('write',24,0), ('stop',)])
 
     def test_version_and_connection_fail_closed(self):
         with patch.object(q.metadata, 'version', return_value='wrong'), \

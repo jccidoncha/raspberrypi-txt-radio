@@ -11,16 +11,16 @@ COMMON_CATHODE = True
 
 # RGB LED configuration
 led = RGBLED(
-    red=17,
-    green=27,
-    blue=22,
+    red=24,
+    green=12,
+    blue=16,
     active_high=COMMON_CATHODE,
     pwm=False
 )
 
-# Push button connected to GPIO23 and GND
+# Push button connected to GPIO20 and GND
 button = Button(
-    23,
+    20,
     pull_up=True,
     bounce_time=0.05
 )
