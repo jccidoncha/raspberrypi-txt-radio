@@ -38,16 +38,15 @@ class CommandTests(unittest.TestCase):
         self.tmp = tempfile.TemporaryDirectory()
         self.home = Path(self.tmp.name)
         self.addCleanup(self.tmp.cleanup)
-        (self.home / "main.py").write_text("# upstream stub")
+        for name in ("main.py", "nmp.py", "radio.py"):
+            (self.home / name).write_text("# upstream stub")
 
     def test_missing_clone(self):
         with self.assertRaises(nm_mode.NMError):
-            nm_mode.build_command(home=self.home / "absent")
+            nm_mode.build_command(source=self.home / "absent")
 
     def test_tx_command_uses_pcb_pins_and_go(self):
-        with mock.patch.object(nm_mode.subprocess, "run") as git:
-            git.return_value = mock.Mock(returncode=0, stdout=nm_mode.PINNED_COMMIT + "\n")
-            command = nm_mode.build_command(input_path="/staged/tx.txt", home=self.home, pa="high")
+        command = nm_mode.build_command(input_path="/staged/tx.txt", source=self.home, pa="high")
         self.assertEqual(command[1], str(self.home / "main.py"))
         self.assertIn("--go", command)
         for flag, value in (("--ce", "25"), ("--csn", "0"), ("--pa", "high"),
@@ -56,21 +55,21 @@ class CommandTests(unittest.TestCase):
         self.assertNotIn("--output", command)
 
     def test_rx_command(self):
-        with mock.patch.object(nm_mode.subprocess, "run") as git:
-            git.return_value = mock.Mock(returncode=0, stdout=nm_mode.PINNED_COMMIT + "\n")
-            command = nm_mode.build_command(output_path="/sd/rx_0001.txt", home=self.home)
+        command = nm_mode.build_command(output_path="/sd/rx_0001.txt", source=self.home)
         self.assertEqual(command[command.index("--output") + 1], "/sd/rx_0001.txt")
         self.assertNotIn("--input", command)
 
     def test_pa_default_and_validation(self):
-        with mock.patch.object(nm_mode.subprocess, "run") as git:
-            git.return_value = mock.Mock(returncode=1, stdout="")
-            self.assertIn("low", nm_mode.build_command(home=self.home))
-            with self.assertRaises(nm_mode.NMError):
-                nm_mode.build_command(home=self.home, pa="loud")
+        self.assertIn("low", nm_mode.build_command(source=self.home))
+        with self.assertRaises(nm_mode.NMError):
+            nm_mode.build_command(source=self.home, pa="loud")
 
     def test_max_file_matches_upstream(self):
         self.assertEqual(nm_mode.MAX_FILE, 858)  # nmp.py: 32*27 - 6
+
+    def test_max_file_in_sync_with_vendored_nmp(self):
+        import nmp  # vendored, stdlib-only (network_mode is on sys.path via test_nm_upstream)
+        self.assertEqual(nm_mode.MAX_FILE, nmp.MAX_FILE)
 
 
 class DispatchTests(unittest.TestCase):

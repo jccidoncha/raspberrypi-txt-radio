@@ -345,8 +345,7 @@ def cycle(device):
 # ---- Network Mode (NMP-1) --------------------------------------------------
 
 def nm_flag_present(root):
-    """Local import keeps nm_mode optional: a Pi without the NM clone still runs
-    Quick Mode untouched."""
+    """Local import keeps the Quick Mode path free of nm_mode at module load."""
     import nm_mode
     return nm_mode.flag_present(root)
 

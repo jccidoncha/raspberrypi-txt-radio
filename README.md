@@ -313,6 +313,7 @@ Not tested on hardware. The single USB port is in host mode here, so the USB con
 ## Network Mode (NMP-1)
 
 An `nm.flag` file on the stick root switches that round to Network Mode, the shared
-NMP-1 implementation cloned by `deploy/install-nm.sh` (not vendored here). GO is
-automatic, the PCB button is STOP, and received files reach the stick only when
-complete. Pins, limits and the open hardware checks are in [network-mode.md](network-mode.md).
+NMP-1 implementation vendored in [network_mode/](network_mode) with attribution.
+GO is automatic, the PCB button is STOP, and received files reach the stick only
+when complete. Pins, limits and the open hardware checks are in
+[network-mode.md](network-mode.md).

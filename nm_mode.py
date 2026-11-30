@@ -1,9 +1,9 @@
-"""Network Mode (NMP-1) on the team PCB, driven by the shared MTP-Protocol-NM clone.
+"""Network Mode (NMP-1) on the team PCB, wrapping the vendored implementation.
 
-The NM implementation is NOT vendored in this repo (the upstream repo ships no
-license): deploy/install-nm.sh clones sofiavaleero/MTP-Protocol-NM at
-PINNED_COMMIT into NM_HOME with its own venv (pyrf24, SPIDEV backend). This
-module only adapts our PCB pinout, the GO/STOP button and the USB flow to the
+The NMP-1 code lives in network_mode/ (verbatim copy of the shared
+sofiavaleero/MTP-Protocol-NM @ PINNED_COMMIT; see network_mode/README.md for
+provenance and the no-edits rule). This module is the team C adaptation layer:
+our PCB pinout, the GO/STOP button and the USB flow, all passed to the
 upstream main.py CLI. Standard library only; no hardware access at import.
 
 PCB mapping (MTP PCB, definitive): CE = BCM25, CSN = spidev0.0 (BCM8), button
@@ -20,11 +20,12 @@ import time
 
 log = logging.getLogger("nm_mode")
 
-NM_HOME = Path(os.environ.get("NM_HOME", "/opt/pt-radio/nm"))
-PINNED_COMMIT = "c77ce6959531351560f9ad25df1831b20b7e6d04"  # upstream "v1", 2026-11-23
+SOURCE = Path(__file__).resolve().parent / "network_mode"
+PINNED_COMMIT = "c77ce6959531351560f9ad25df1831b20b7e6d04"  # vendored upstream revision
 FLAG_NAME = "nm.flag"
 # From nmp.py: MAX_CHUNKS * CHUNK_SIZE - HEADER.size. Files larger than this are
 # silently truncated by upstream, so the USB flow must reject them instead.
+# tests/test_nm_mode.py asserts this stays in sync with the vendored nmp.py.
 MAX_FILE = 858
 # Team PCB wiring: CE on BCM25; CSN is the SPIDEV selector 10*bus+CS = 0 (spidev0.0, BCM8).
 CE_BCM = 25
@@ -46,32 +47,28 @@ def flag_present(root):
         return False
 
 
-def check_clone(home):
-    """The pinned upstream clone must exist; a different commit only warns."""
-    home = Path(home)
-    if not (home / "main.py").is_file():
-        raise NMError("NM clone missing at {}; run deploy/install-nm.sh".format(home))
-    result = subprocess.run(["git", "-C", str(home), "rev-parse", "HEAD"],
-                            capture_output=True, text=True, check=False)
-    commit = result.stdout.strip()
-    if result.returncode != 0:
-        log.warning("NM clone at %s is not a git checkout; version unverified", home)
-    elif commit != PINNED_COMMIT:
-        log.warning("NM clone at %s is %s, not the pinned %s", home, commit, PINNED_COMMIT)
-    return home
+def check_source(source):
+    """The vendored upstream files must all be present."""
+    source = Path(source)
+    missing = [name for name in ("main.py", "nmp.py", "radio.py")
+               if not (source / name).is_file()]
+    if missing:
+        raise NMError("vendored NM source at {} is missing: {}".format(
+            source, ", ".join(missing)))
+    return source
 
 
-def build_command(input_path=None, output_path=None, home=None, pa=None):
+def build_command(input_path=None, output_path=None, source=None, pa=None):
     """The upstream main.py invocation for our PCB. Exactly one of the paths is
     usual: --input for a TX node, --output for an RX node (default is only a
-    fallback). --go starts immediately; STOP comes from the button or SIGTERM."""
-    home = check_clone(home or NM_HOME)
+    fallback). --go starts immediately; STOP comes from the button or SIGTERM.
+    Runs on the repo venv, which needs pyrf24==0.6.0 (deploy/install-nm.sh)."""
+    source = check_source(source or SOURCE)
     pa = (pa or os.environ.get("NM_PA", "low")).strip().lower()
     if pa not in PA_LEVELS:
         raise NMError("NM_PA must be one of {}; got {!r}".format("/".join(PA_LEVELS), pa))
-    venv_python = home / ".venv" / "bin" / "python"
-    python = str(venv_python) if venv_python.exists() else sys.executable
-    command = [python, str(home / "main.py"), "--radio", "nrf24",
+    python = os.environ.get("PT_PYTHON", sys.executable)
+    command = [python, str(source / "main.py"), "--radio", "nrf24",
                "--ce", str(CE_BCM), "--csn", str(CSN), "--pa", pa, "--go"]
     if input_path is not None:
         command += ["--input", str(input_path)]
