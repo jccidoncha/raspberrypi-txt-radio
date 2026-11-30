@@ -35,6 +35,11 @@ must fail closed before GPIO access or transmission. No RF carrier mode by defau
 Do not energize a circuit from the parts list alone. Ask for a reviewed wiring
 plan, battery protection/charging design, polarity and supply ratings first.
 No secrets in code, logs or PRs. No copied upstream code without license clearance.
+Owner-scoped exception (2026-11-30): the shared Network Mode (NMP-1) implementation
+is integrated in network_mode/ on the owner's explicit confirmation; per owner
+instruction its origin is recorded in the PR that integrated it, not in repo files.
+This exception covers network_mode/ only; material/ and every other reference
+stay under the clearance rule.
 
 ## Hardware facts
 Owner confirmed Raspberry Pi Zero W V1.1 on 2026-10-30. Schematic indicates an nRF24L01-family target and SPI0 with CE=BCM25, CSN=BCM8.

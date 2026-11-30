@@ -375,7 +375,9 @@ def nm_cycle(device, files):
         return True
     output = next_rx_path(rx_dir)
     result = nm_mode.run(nm_mode.build_command(output_path=output))
-    complete = output.exists() and output.stat().st_size > 0
+    # Upstream writes the output only on a complete STOP, so existence alone
+    # marks completion; an empty file is valid in NMP-1 (one empty chunk).
+    complete = output.exists()
     if not complete:
         output.unlink(missing_ok=True)
         if result != 0:

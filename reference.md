@@ -145,3 +145,14 @@ Sections 5.2/5.3, 6.2/6.3/6.5 and register map 9 support chip-level rate, bandwi
 power-step and channel facts in hardware.md. They do not identify the actual
 amplified module or certify emissions. Owner table values and undefined context
 names are preserved separately there.
+
+## Network Mode integration (2026-11-30)
+
+The NMP-1 implementation shared by all MTP teams is integrated in
+`network_mode/`, with team C adaptations kept outside it (`nm_mode.py`,
+`usb_autorun.py` dispatch on `nm.flag`). The owner confirmed use and
+adaptation on 2026-11-30 and directed that the origin be recorded in the
+integrating PR rather than in repo files; the code carries no LICENSE.
+Radio dependency: pyrf24 0.6.0 with the SPIDEV backend, installed into the
+repo venv by `deploy/install-nm.sh` (it may compile on the Pi Zero; board
+check). This entry does not relax the `material/` restrictions above.

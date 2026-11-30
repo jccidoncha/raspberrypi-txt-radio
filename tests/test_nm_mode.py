@@ -50,14 +50,19 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(command[1], str(self.home / "main.py"))
         self.assertIn("--go", command)
         for flag, value in (("--ce", "25"), ("--csn", "0"), ("--pa", "high"),
-                            ("--input", "/staged/tx.txt")):
+                            ("--input", "/staged/tx.txt"),
+                            ("--output", "/dev/null")):  # TX discards its STOP write
             self.assertEqual(command[command.index(flag) + 1], value)
-        self.assertNotIn("--output", command)
 
     def test_rx_command(self):
         command = nm_mode.build_command(output_path="/sd/rx_0001.txt", source=self.home)
         self.assertEqual(command[command.index("--output") + 1], "/sd/rx_0001.txt")
         self.assertNotIn("--input", command)
+
+    def test_explicit_output_is_kept_on_tx(self):
+        command = nm_mode.build_command(input_path="/staged/tx.txt",
+                                        output_path="/sd/out.bin", source=self.home)
+        self.assertEqual(command[command.index("--output") + 1], "/sd/out.bin")
 
     def test_pa_default_and_validation(self):
         self.assertIn("low", nm_mode.build_command(source=self.home))
@@ -100,6 +105,24 @@ class DispatchTests(unittest.TestCase):
              mock.patch("nm_mode.run", return_value=0) as run:
             self.assertTrue(ua.cycle(self.device()))
         run.assert_called_once_with(["true"])
+
+    def test_nm_rx_empty_complete_file_is_delivered(self):
+        (self.mount / "nm.flag").write_text("")
+
+        def fake_run(command):
+            rx = self.state / "rx" / "rx_0001.txt"
+            rx.parent.mkdir(parents=True, exist_ok=True)
+            rx.write_bytes(b"")  # complete empty file: valid in NMP-1
+            return 0
+
+        with mock.patch.object(ua, "mount_usb"), \
+             mock.patch.object(ua, "unmount_usb"), \
+             mock.patch.object(ua, "remount_rw"), \
+             mock.patch.object(ua, "find_usb", return_value=self.device()), \
+             mock.patch("nm_mode.build_command", return_value=["true"]), \
+             mock.patch("nm_mode.run", side_effect=fake_run):
+            self.assertTrue(ua.cycle(self.device()))
+        self.assertEqual((self.mount / "received" / "rx_0001.txt").read_bytes(), b"")
 
     def test_nm_tx_rejects_oversized_file(self):
         (self.mount / "nm.flag").write_text("")

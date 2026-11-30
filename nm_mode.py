@@ -60,6 +60,11 @@ def build_command(input_path=None, output_path=None, source=None, pa=None):
     fallback). --go starts immediately; STOP comes from the button or SIGTERM.
     Runs on the repo venv, which needs pyrf24==0.6.0 (deploy/install-nm.sh)."""
     source = check_source(source or SOURCE)
+    if output_path is None and input_path is not None:
+        # A TX node still has a complete file at STOP (its own source) and
+        # upstream would write it to the default received.bin in the repo
+        # folder; discard it instead of littering the SD or failing the round.
+        output_path = "/dev/null"
     pa = (pa or os.environ.get("NM_PA", "low")).strip().lower()
     if pa not in PA_LEVELS:
         raise NMError("NM_PA must be one of {}; got {!r}".format("/".join(PA_LEVELS), pa))
