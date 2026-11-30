@@ -309,3 +309,11 @@ identical content already on the stick counts as done. Setup and rules are in
 It defaults to `quick_mode.py --batch`, the only mode with a button and LED on RX.
 Press the button on each Pi once to start (the service passes `--auto-finish`: no extra press). The LED turns green only after the stick copy is verified and unmounted (TX: after the remote SAVED receipt), red on failure. A received file stays on the SD until verified on a stick, and is delivered first when an RX stick is next inserted; it never goes to a stick with a root `.txt`.
 Not tested on hardware. The single USB port is in host mode here, so the USB console is gone.
+
+## Network Mode (NMP-1)
+
+An `nm.flag` file on the stick root switches that round to Network Mode (NMP-1,
+[network_mode/](network_mode)).
+GO is automatic, the PCB button is STOP, and received files reach the stick only
+when complete. Pins, limits and the open hardware checks are in
+[network-mode.md](network-mode.md).

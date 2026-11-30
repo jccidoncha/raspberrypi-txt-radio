@@ -313,6 +313,8 @@ def cycle(device):
     if len(files) > 1:
         raise FlowError("more than one .txt on the stick root: {}".format(
             ", ".join(f.name for f in files)))
+    if nm_flag_present(MOUNT):
+        return nm_cycle(device, files)
     if files:
         log("role TX: {}".format(files[0].name))
         staged = stage_tx(files[0], STATE / "tx")
@@ -333,6 +335,55 @@ def cycle(device):
         # put it on the stick before reporting the failure.
         export_partials(device, rx_dir)
         raise FlowError("RX failed; verified partial prefix (if any) is on the stick")
+    device = find_usb()
+    if device is None:
+        raise FlowError("USB removed before delivery; file kept on SD and delivered on next stick")
+    deliver_pending(device, rx_dir)
+    return True
+
+
+# ---- Network Mode (NMP-1) --------------------------------------------------
+
+def nm_flag_present(root):
+    """Local import keeps the Quick Mode path free of nm_mode at module load."""
+    import nm_mode
+    return nm_mode.flag_present(root)
+
+
+def nm_cycle(device, files):
+    """One Network Mode round: the stick carries nm.flag. GO is automatic; the
+    button (BCM20) sends STOP. TX stages to the SD like Quick Mode; RX writes to
+    the SD and reaches the stick only when complete (upstream saves nothing on
+    an incomplete STOP). PT_RATE is validated by config() but unused here."""
+    import nm_mode
+    rx_dir = STATE / "rx"
+    if files:
+        log("NM role TX: {}".format(files[0].name))
+        if files[0].stat().st_size > nm_mode.MAX_FILE:
+            raise FlowError("NM accepts at most {} bytes; {} is larger and would "
+                            "be silently truncated".format(nm_mode.MAX_FILE, files[0].name))
+        staged = stage_tx(files[0], STATE / "tx")
+        unmount_usb()
+        if nm_mode.run(nm_mode.build_command(input_path=staged)) != 0:
+            raise FlowError("NM TX ended with an error (see the service log)")
+        return True
+    log("NM role RX: no .txt on the stick root")
+    unmount_usb()
+    if pending_files(rx_dir):
+        log("delivering earlier received file(s) first; no radio this round")
+        deliver_pending(device, rx_dir)
+        return True
+    output = next_rx_path(rx_dir)
+    result = nm_mode.run(nm_mode.build_command(output_path=output))
+    # Upstream writes the output only on a complete STOP, so existence alone
+    # marks completion; an empty file is valid in NMP-1 (one empty chunk).
+    complete = output.exists()
+    if not complete:
+        output.unlink(missing_ok=True)
+        if result != 0:
+            raise FlowError("NM RX ended with an error (see the service log)")
+        raise FlowError("NM STOP before the file completed; nothing saved "
+                        "(upstream keeps only complete files)")
     device = find_usb()
     if device is None:
         raise FlowError("USB removed before delivery; file kept on SD and delivered on next stick")
