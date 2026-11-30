@@ -1,10 +1,7 @@
-"""Network Mode (NMP-1) on the team PCB, wrapping the vendored implementation.
-
-The NMP-1 code lives in network_mode/ (verbatim copy of the shared
-sofiavaleero/MTP-Protocol-NM @ PINNED_COMMIT; see network_mode/README.md for
-provenance and the no-edits rule). This module is the team C adaptation layer:
-our PCB pinout, the GO/STOP button and the USB flow, all passed to the
-upstream main.py CLI. Standard library only; no hardware access at import.
+"""Network Mode (NMP-1) on the team PCB, wrapping the implementation in
+network_mode/. This module is the team C adaptation layer: our PCB pinout,
+the GO/STOP button and the USB flow, all passed to the main.py CLI.
+Standard library only; no hardware access at import.
 
 PCB mapping (MTP PCB, definitive): CE = BCM25, CSN = spidev0.0 (BCM8), button
 BCM20 = STOP (GO is automatic via --go: inserting the stick starts the mode).
@@ -21,11 +18,10 @@ import time
 log = logging.getLogger("nm_mode")
 
 SOURCE = Path(__file__).resolve().parent / "network_mode"
-PINNED_COMMIT = "c77ce6959531351560f9ad25df1831b20b7e6d04"  # vendored upstream revision
 FLAG_NAME = "nm.flag"
 # From nmp.py: MAX_CHUNKS * CHUNK_SIZE - HEADER.size. Files larger than this are
 # silently truncated by upstream, so the USB flow must reject them instead.
-# tests/test_nm_mode.py asserts this stays in sync with the vendored nmp.py.
+# tests/test_nm_mode.py asserts this stays in sync with network_mode/nmp.py.
 MAX_FILE = 858
 # Team PCB wiring: CE on BCM25; CSN is the SPIDEV selector 10*bus+CS = 0 (spidev0.0, BCM8).
 CE_BCM = 25
@@ -48,12 +44,12 @@ def flag_present(root):
 
 
 def check_source(source):
-    """The vendored upstream files must all be present."""
+    """The NMP-1 files must all be present."""
     source = Path(source)
     missing = [name for name in ("main.py", "nmp.py", "radio.py")
                if not (source / name).is_file()]
     if missing:
-        raise NMError("vendored NM source at {} is missing: {}".format(
+        raise NMError("NM source at {} is missing: {}".format(
             source, ", ".join(missing)))
     return source
 

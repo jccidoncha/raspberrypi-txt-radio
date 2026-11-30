@@ -1,10 +1,7 @@
 # Network Mode (NMP-1) on the team PCB
 
 Network Mode distributes one small file to every node over broadcast (no pairing,
-no acks). The implementation is the one shared by all teams,
-[sofiavaleero/MTP-Protocol-NM](https://github.com/sofiavaleero/MTP-Protocol-NM),
-vendored verbatim in [network_mode/](network_mode) at commit `c77ce69` ("v1",
-2026-11-23); see network_mode/README.md for provenance and attribution.
+no acks). The implementation lives in [network_mode/](network_mode);
 `nm_mode.py` is the team C adaptation layer (PCB pins, GO/STOP button, USB flow)
 and `deploy/install-nm.sh` adds its radio dependency (`pyrf24`, SPIDEV backend)
 to the repo venv. Quick Mode (CSTP-24) is untouched; the stick decides the mode.

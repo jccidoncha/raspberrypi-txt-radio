@@ -67,8 +67,8 @@ class CommandTests(unittest.TestCase):
     def test_max_file_matches_upstream(self):
         self.assertEqual(nm_mode.MAX_FILE, 858)  # nmp.py: 32*27 - 6
 
-    def test_max_file_in_sync_with_vendored_nmp(self):
-        import nmp  # vendored, stdlib-only (network_mode is on sys.path via test_nm_upstream)
+    def test_max_file_in_sync_with_nmp(self):
+        import nmp  # stdlib-only (network_mode is on sys.path via test_nm_upstream)
         self.assertEqual(nm_mode.MAX_FILE, nmp.MAX_FILE)
 
 

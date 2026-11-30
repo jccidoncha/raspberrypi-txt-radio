@@ -1,7 +1,7 @@
 #!/bin/sh
-# Enables Network Mode (NMP-1) on one Pi: the shared implementation is vendored
-# in network_mode/ (see network_mode/README.md for provenance); this script only
-# adds its radio dependency to the repo venv and the NM_PA setting. Run as root,
+# Enables Network Mode (NMP-1) on one Pi: the implementation lives in
+# network_mode/; this script only adds its radio dependency to the repo venv
+# and the NM_PA setting. Run as root,
 # once, with network access:  sudo sh deploy/install-nm.sh
 # Not tested on a board yet.
 set -eu
