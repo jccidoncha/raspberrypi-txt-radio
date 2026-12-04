@@ -402,6 +402,7 @@ class ButtonLed:
              (1, 1, 1): "white / waiting for button press",
              (0, 0, 1): "blue / active TX in progress",
              (0, 1, 0): "green / remote SAVED confirmed",
+             (1, 0, 1): "magenta / partial result on the stick",
              (1, 0, 0): "red / TX error or unconfirmed"}.get(value, "custom")))
 
     def pulse_activity(self):
@@ -440,6 +441,17 @@ class ButtonLed:
             else:
                 since = None
             time.sleep(sleep_step)
+
+    def stop_requested(self):
+        """True when the button is stably pressed again after arming. Polls
+        twice over one debounce window; used as the RX stop command."""
+        try:
+            if self._call(self.pi.read, self.BUTTON) != 0:
+                return False
+            time.sleep(self.DEBOUNCE)
+            return self._call(self.pi.read, self.BUTTON) == 0
+        except Exception:
+            return False  # A doubtful button read never stops a transfer.
 
     def wait(self):
         self.color((1, 1, 1))
@@ -542,6 +554,8 @@ def radio_main(argv):
                 with hardware_deadline(watchdog):
                     transfer_fn = perform_transfer if args.legacy_pt1 else perform_transfer_cstp24
                     report = transfer_fn(args, content, output, open_radio, ui)
+            except cstp24.SessionStopped:
+                raise  # A deliberate stop is not an error; no red flash here.
             except BaseException:
                 if ui is not None:
                     ui.result(False)
@@ -557,6 +571,10 @@ def radio_main(argv):
         print("Interrupted; transfer not confirmed. Inspect any completed RX file.",
               file=sys.stderr)
         return 130
+    except cstp24.SessionStopped as stop:
+        print("Stopped: {}. Verified prefix (if any) stays staged for export.".format(stop),
+              file=sys.stderr)
+        return 2
     except (OSError, ValueError, RuntimeError, ImportError) as error:
         print("Failed: {}. No transfer success claimed.".format(error), file=sys.stderr)
         return 1
@@ -728,7 +746,8 @@ def perform_transfer_cstp24(args, content, output, open_radio, ui):
             with output:
                 stats = cstp24.receive_session(
                     observed_rx, time.monotonic, files.lookup, files.commit,
-                    files.finalize)
+                    files.finalize,
+                    should_stop=ui.stop_requested if ui is not None else None)
             report = {"mode": "rx", "protocol": "CSTP-24",
                       "bytes": files.saved_bytes, "chunks": stats["chunks"],
                       "resumed_from": stats["resumed_from"], "nacks": stats["nacks"],
