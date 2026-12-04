@@ -173,13 +173,15 @@ def export_partials(device, rx_dir):
     <stick>/received/<name>.partial.txt, so a stopped run still scores its
     correct continuous prefix. Same guard as deliver_pending: RX sticks only,
     nothing is ever overwritten, and the .cstp-part stays for a later resume.
-    Best effort: problems are logged, never raised."""
+    Best effort: problems are logged, never raised. Returns the total verified
+    bytes exported (0 when there was nothing to export or it failed)."""
+    exported = 0
     try:
         rx_dir = Path(rx_dir)
         parts = [p for p in sorted(rx_dir.glob("*.cstp-part"))
                  if verified_prefix_bytes(p) is not None]
         if not parts:
-            return
+            return 0
         mount_usb(device)
         if root_txt_files(MOUNT):
             unmount_usb()
@@ -197,6 +199,7 @@ def export_partials(device, rx_dir):
                         stem = stem[:-len(".txt")]
                     target = save_to_usb(staging, MOUNT,
                                          name="{}.partial.txt".format(stem))
+                    exported += verified
                     log("verified prefix on USB: {}/{} ({} bytes)".format(
                         RECEIVED_DIR, target.name, verified))
                 finally:
@@ -205,6 +208,7 @@ def export_partials(device, rx_dir):
             unmount_usb()
     except Exception as error:
         log("partial export skipped: {}".format(error))
+    return exported
 
 
 def next_rx_path(rx_dir):
@@ -279,6 +283,7 @@ def show(color, seconds=LED_HOLD):
 
 
 GREEN, RED = (0, 1, 0), (1, 0, 0)
+MAGENTA = (1, 0, 1)  # partial result on the stick (operator stop)
 
 
 # ---- one cycle -------------------------------------------------------------
@@ -330,7 +335,12 @@ def cycle(device):
         export_partials(device, rx_dir)
         return True
     received = next_rx_path(rx_dir)
-    if run_radio("rx", received, rate, extra) != 0 or not received.exists():
+    code = run_radio("rx", received, rate, extra)
+    if code == 2:  # Operator stop: the verified prefix is the partial result.
+        log("RX stopped by operator; exporting verified prefix")
+        exported = export_partials(device, rx_dir)
+        return "partial" if exported > 0 else "stopped-empty"
+    if code != 0 or not received.exists():
         # An interrupted run still leaves its verified prefix in .cstp-part;
         # put it on the stick before reporting the failure.
         export_partials(device, rx_dir)
@@ -420,9 +430,16 @@ def step():
         return
     time.sleep(1)  # let the stick settle
     try:
-        cycle(device)
-        show(GREEN)
-        log("done; remove the stick to arm the next round")
+        outcome = cycle(device)
+        if outcome == "partial":
+            show(MAGENTA)
+            log("partial result on the stick; remove the stick to arm the next round")
+        elif outcome == "stopped-empty":
+            log("stopped before any verified data; nothing to score")
+            show(RED, 3)
+        else:
+            show(GREEN)
+            log("done; remove the stick to arm the next round")
         wait_removed()
     except (FlowError, OSError, subprocess.CalledProcessError) as error:
         log("ERROR: {}".format(error))
