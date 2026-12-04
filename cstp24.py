@@ -1,5 +1,4 @@
 """CSTP-24 chunked session transfer core: struct, zlib and typing only.
-
 Implements the Chunked Session Transfer Protocol (CSTP-24) wire format:
 5-byte little-endian header (kind, session, sequence) plus up to 27 bytes of
 body per 32-byte nRF24L01 ESB frame. Files move in independent 4 KB chunks,
@@ -60,8 +59,8 @@ ABORT_IO_ERR = 3
 ABORT_CANCEL = 4
 
 # Timing (spec sections 5, 6 and 8), overridable by the caller for field use.
-T_ACK_WAIT = 0.015      # reverse-channel wait after a burst
-T_GAP = 0.005           # spec idle-gap arming the proactive-NACK watchdog
+T_ACK_WAIT = 0.5      # reverse-channel wait after a burst
+T_GAP = 0.05           # spec idle-gap arming the proactive-NACK watchdog
 T_SESSION_DEAD = 5.0    # inactivity that returns the receiver to IDLE
 # Host-chosen margin over the spec's T_GAP before the receiver actually
 # transmits a gap NACK: radio_adapter serializes a 5 ms pre-send settle plus
