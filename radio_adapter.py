@@ -41,8 +41,20 @@ class _DeadlineSocket:
         try:
             self.raw.settimeout(self.io.remaining())
             result = getattr(self.raw, name)(*args)
+            if name in ("send", "sendall"):
+                self.io.reply_pending = True   # a reply is now owed
+            elif name == "recv":
+                self.io.reply_pending = False  # reply consumed
             self.io.check()
             return result
+        except _DeadlineExpired:
+            # Budget expiry before a command is sent or after its reply was
+            # consumed leaves the stream provably intact: the radio stays
+            # usable. Expiry while a reply is still owed orphans it (the next
+            # command would misread it), so that still poisons the stream.
+            if self.io.reply_pending:
+                self.io.broken = True
+            raise
         except OSError:
             # A partial command/reply cannot safely be followed by another command.
             self.io.broken = True
@@ -71,6 +83,7 @@ class _PiIO:
         self.handles = []
         self.deadline = None
         self.broken = False
+        self.reply_pending = False
         pi.sl.s = _DeadlineSocket(pi.sl.s, self)
 
     def check(self):

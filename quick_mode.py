@@ -725,9 +725,10 @@ def perform_transfer_cstp24(args, content, output, open_radio, ui):
             console("RX radio ready; waiting for SESSION_INIT ({}s)".format(
                 int(cstp24.START_TIMEOUT)))
             observed_rx = LoggedRxRadio(padded, args.debug, ui=ui) if args.batch else padded
-            stats = cstp24.receive_session(
-                observed_rx, time.monotonic, files.lookup, files.commit,
-                files.finalize)
+            with output:
+                stats = cstp24.receive_session(
+                    observed_rx, time.monotonic, files.lookup, files.commit,
+                    files.finalize)
             report = {"mode": "rx", "protocol": "CSTP-24",
                       "bytes": files.saved_bytes, "chunks": stats["chunks"],
                       "resumed_from": stats["resumed_from"], "nacks": stats["nacks"],
