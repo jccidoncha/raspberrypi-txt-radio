@@ -97,6 +97,10 @@ class SessionError(ValueError):
     """Protocol, integrity or peer-rejection error."""
 
 
+class SessionStopped(SessionError):
+    """The operator stopped the receive; the verified prefix stays durable."""
+
+
 class DuplexRadio(Protocol):
     def send(self, frame: bytes) -> bool:
         """Bounded send of one <=32-byte frame; return link ACK only."""
@@ -309,13 +313,17 @@ def send_session(read_chunk: Callable[[int], bytes], total_chunks: int,
 def receive_session(radio: DuplexRadio, now: Callable[[], float],
                     lookup: Callable[[int, int, int], int],
                     commit: Callable[[int, bytes], None],
-                    finalize: Callable[[int], bool]) -> dict:
+                    finalize: Callable[[int], bool],
+                    should_stop: Optional[Callable[[], bool]] = None) -> dict:
     """Receive one session; raise SessionError on abort or timeout.
 
     lookup(file_size, file_crc32, total_chunks) -> next_chunk_index (0 = new).
     commit(chunk_index, raw_bytes) must durably write .part and .state.
     finalize(file_crc32) -> True only when the whole file verified and was
     published; False leaves .part/.state for inspection and reports CRC error.
+    should_stop, when given, is polled between frames: a True raises
+    SessionStopped (a SessionStopped is a SessionError) after a best-effort
+    SESSION_ABORT to the peer; every committed chunk stays in .part/.state.
     """
     deadline = now() + TOTAL_TIMEOUT
     wait_deadline = now() + START_TIMEOUT
@@ -336,6 +344,14 @@ def receive_session(radio: DuplexRadio, now: Callable[[], float],
                          _BODY[CHUNK_NACK].pack(index, reason, bitmap)))
 
     while now() < deadline:
+        if should_stop is not None and should_stop():
+            if session is not None:
+                try:
+                    radio.send(frame(SESSION_ABORT, session, 0,
+                                     _BODY[SESSION_ABORT].pack(ABORT_CANCEL)))
+                except Exception:
+                    pass  # Best effort: stopping must never fail on the abort.
+            raise SessionStopped("stopped by operator; verified prefix kept")
         if session is None:
             if now() >= wait_deadline:
                 raise SessionError("no SESSION_INIT within start timeout")
