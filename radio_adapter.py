@@ -174,7 +174,7 @@ class _PiIO:
 
 
 class NrfRadio:
-    def __init__(self, pi, module, role, rate, falling_edge=FALLING_EDGE):
+    def __init__(self, pi, module, role, rate, falling_edge=FALLING_EDGE, pa="min"):
         self.pi = pi
         self.io = _PiIO(pi)
         self.driver = None
@@ -189,12 +189,13 @@ class NrfRadio:
                              else module.RF24_DATA_RATE.RATE_2MBPS)
             self.driver = module.NRF24(
                 self.io, ce=CE, spi_channel=0, spi_speed=1000000,
-                channel=CHANNEL, data_rate=selected_rate, pa_level=module.RF24_PA.MIN,
+                channel=CHANNEL, data_rate=selected_rate,
+                pa_level=getattr(module.RF24_PA, pa.upper()),
                 payload_size=32, address_bytes=5, crc_bytes=2, pad=0)
             nrf = self.driver
             nrf.power_down()
             # Clear any stale carrier/PLL settings. CE is still physically low.
-            rf_setup = 0x21 if rate == "250k" else 0x09
+            rf_setup = rf_setup_value(rate, pa)
             for register, value in ((0x00, 0x0c), (0x06, rf_setup),
                                     (0x01, 3), (0x02, 0), (0x1c, 0), (0x1d, 0)):
                 self._write_register(register, value)
@@ -350,8 +351,27 @@ class NrfRadio:
                 raise
 
 
-def open_radio(role, rate, hardware_checked=False):
+PA_LEVELS = ("min", "low", "high", "max")
+_PA_BITS = {"min": 0, "low": 1, "high": 2, "max": 3}
+
+
+def rf_setup_value(rate, pa):
+    """RF_SETUP register: data-rate bits plus the RF_PWR field (bits 2:1)."""
+    if rate == "250k":
+        base = 0x21
+    elif rate == "2m":
+        base = 0x09
+    else:
+        raise ValueError("rate must be 250k or 2m")
+    if pa not in _PA_BITS:
+        raise ValueError("pa must be one of {}".format("/".join(PA_LEVELS)))
+    return base | (_PA_BITS[pa] << 1)
+
+
+def open_radio(role, rate, hardware_checked=False, pa="min"):
     """Explicit opt-in and profile/version validation precede driver imports."""
+    if pa not in PA_LEVELS:
+        raise ValueError("pa must be one of {}".format("/".join(PA_LEVELS)))
     if hardware_checked is not True:
         raise ValueError("--hardware-checked is required before device access")
     if role not in ("tx", "rx") or rate not in RATE_CODES:
@@ -367,4 +387,4 @@ def open_radio(role, rate, hardware_checked=False):
         pi.stop()
         raise OSError("local pigpiod unavailable at 127.0.0.1:8888")
     return NrfRadio(pi, nrf24, role, rate,
-                    falling_edge=getattr(pigpio, "FALLING_EDGE", FALLING_EDGE))
+                    falling_edge=getattr(pigpio, "FALLING_EDGE", FALLING_EDGE), pa=pa)

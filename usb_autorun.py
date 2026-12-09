@@ -249,12 +249,26 @@ def save_to_usb(received, usb_root, name=None):
 
 # ---- radio + LED -----------------------------------------------------------
 
+PA_LEVELS = ("min", "low", "high", "max")
+
+
+def pt_pa():
+    """PT_PA from the env file; unset or empty keeps the reviewed MIN profile."""
+    pa = os.environ.get("PT_PA", "").strip().lower()
+    if not pa:
+        return "min"
+    if pa not in PA_LEVELS:
+        raise FlowError("PT_PA must be one of {}; got {!r}".format("/".join(PA_LEVELS), pa))
+    return pa
+
+
 def config():
     rate = os.environ.get("PT_RATE", "")
     if rate not in ("250k", "2m"):
         raise FlowError("PT_RATE must be 250k or 2m (set in the env file)")
     if os.environ.get("PT_HARDWARE_CHECKED") != "yes":
         raise FlowError("PT_HARDWARE_CHECKED=yes is the owner's attestation; not set")
+    pt_pa()  # validate early: a bad PT_PA refuses the round like a bad PT_RATE
     extra = os.environ.get("PT_EXTRA_ARGS", "--batch").split()
     return rate, extra
 
@@ -262,7 +276,8 @@ def config():
 def radio_command(role, path, rate, extra):
     python = os.environ.get("PT_PYTHON", sys.executable)
     return [python, str(REPO / "quick_mode.py"), role, str(path),
-            "--rate", rate, "--hardware-checked", "--auto-finish", *extra]
+            "--rate", rate, "--hardware-checked", "--auto-finish",
+            "--pa", pt_pa(), *extra]
 
 
 def run_radio(role, path, rate, extra):
