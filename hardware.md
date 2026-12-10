@@ -124,13 +124,14 @@ amplifier. Nordic's bare-chip power steps are -18/-12/-6/0 dBm; the amplifier,
 antenna and feed loss determine assembled output and EIRP. 18 + 2 alone gives 20,
 not 19.4; the implied 0.6 dB loss is unestablished. Actual conducted output, antenna
 gain, feed loss and regulatory requirements remain unresolved. No EIRP, compliance
-or certification claim is made. Software fixes PA to **MIN**, with no MAX or
-carrier option. Even MIN does not certify amplified-module radiated power.
+or certification claim is made. Software defaults PA to **MIN** and offers no carrier option; the operator may
+select LOW/HIGH/MAX (`--pa` / `PT_PA`) after the supply and antenna checks above.
+Even MIN does not certify amplified-module radiated power.
 
 ## Proposed software profile, pending physical validation
 
 Pinned nrf24==2.0.0 and pigpio==1.78, local-only pigpiod at 127.0.0.1:8888.
-SPI0 CE0 at 1 MHz, CE BCM25, channel 74, explicit rate, chip PA MIN, two-byte
+SPI0 CE0 at 1 MHz, CE BCM25, channel 74, explicit rate, chip PA selectable (default MIN), two-byte
 hardware CRC, fixed 32-byte payloads. Addresses PTX01 (requests) / PRX01 (replies)
 depend on role. Two hardware retransmissions at 1500 us spacing; bounded
 application repairs/deadlines are in README.md. Addresses, SPI speed and retry

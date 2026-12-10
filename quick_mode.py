@@ -519,6 +519,8 @@ def radio_main(argv):
                         help="enable directory/large-file mode, air compression and interactive LEDs")
     parser.add_argument("--auto-finish", action="store_true",
                         help="unattended: no extra button press and no green on success; caller signals the end")
+    parser.add_argument("--pa", choices=("min", "low", "high", "max"), default="min",
+                        help="nRF24 PA level; default min keeps the reviewed profile")
     parser.add_argument("--legacy-pt1", action="store_true",
                         help="use the superseded PT/1 protocol instead of CSTP-24; both peers must match")
     parser.add_argument("--debug", action="store_true",
@@ -562,7 +564,7 @@ def radio_main(argv):
                 raise
             if ui is not None:
                 ui.result(True)
-        report.update({"channel": 74, "rate": args.rate, "pa": "MIN"})
+        report.update({"channel": 74, "rate": args.rate, "pa": args.pa.upper()})
         console("{} complete: {}".format(args.role.upper(),
                 "remote SAVED confirmed" if args.role == "tx" else "local file saved"))
         print(json.dumps(report))
@@ -718,10 +720,10 @@ class CstpReceiverFiles:
 def perform_transfer_cstp24(args, content, output, open_radio, ui):
     if ui is not None:
         ui.color((0, 0, 1))
-    console("Opening {} radio: channel74 rate={} PA=MIN (CSTP-24)".format(
-        args.role.upper(), args.rate))
+    console("Opening {} radio: channel74 rate={} PA={} (CSTP-24)".format(
+        args.role.upper(), args.rate, args.pa.upper()))
     session = int.from_bytes(os.urandom(2), "little") or 1
-    with open_radio(args.role, args.rate, args.hardware_checked) as radio:
+    with open_radio(args.role, args.rate, args.hardware_checked, args.pa) as radio:
         padded = PadRadio(radio)
         if args.role == "tx":
             total = (len(content) + cstp24.CHUNK_BYTES - 1) // cstp24.CHUNK_BYTES
@@ -758,10 +760,10 @@ def perform_transfer_cstp24(args, content, output, open_radio, ui):
 def perform_transfer(args, content, output, open_radio, ui):
     if ui is not None:
         ui.color((0, 0, 1))
-    console("Opening {} radio: channel74 rate={} PA=MIN".format(args.role.upper(), args.rate))
+    console("Opening {} radio: channel74 rate={} PA={}".format(args.role.upper(), args.rate, args.pa.upper()))
     if args.role == "tx":
         session = int.from_bytes(os.urandom(8), "big") or 1
-        with open_radio(args.role, args.rate, args.hardware_checked) as radio:
+        with open_radio(args.role, args.rate, args.hardware_checked, args.pa) as radio:
             console("TX radio ready; beginning START/data/FINISH ({} data blocks)".format(
                 (len(content) + 15) // 16))
             observed = LoggedTxRadio(radio, len(content), args.debug, ui=ui)
@@ -771,7 +773,7 @@ def perform_transfer(args, content, output, open_radio, ui):
                   "crc32": "{:08x}".format(crc32(content))}
     else:
         with output:
-            with open_radio(args.role, args.rate, args.hardware_checked) as radio:
+            with open_radio(args.role, args.rate, args.hardware_checked, args.pa) as radio:
                 console("RX radio ready; waiting for START (30s); RX also transmits replies")
                 observed_rx = LoggedRxRadio(radio, args.debug, ui=ui) if args.batch else radio
                 def save_and_log(data):
