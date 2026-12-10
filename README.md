@@ -229,7 +229,7 @@ identities. Start only one pair in the test area.
 ## Bounds and completed-file behavior
 
 Each request gets one initial attempt and at most two application repairs. Each
-radio send has two hardware retransmissions at 1500 us spacing, with a 100 ms
+radio send has up to fifteen hardware retransmissions at 1500 us spacing, with a 100 ms
 adapter deadline covering peer settling, preparation, send and status polling.
 Receive deadlines cover readiness checks and the complete payload read. Late
 status/payload results cannot report success. Each blocking command-socket send

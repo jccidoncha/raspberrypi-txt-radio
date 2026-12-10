@@ -607,28 +607,26 @@ class AdapterTests(unittest.TestCase):
                 pass
         factory.assert_called_once_with("127.0.0.1", 8888, show_errors=False)
 
-    def test_receive_waits_on_irq_edge_and_rearms_line(self):
+    def test_receive_polls_and_rearms_line(self):
         pi, clock = FakePi(), Clock()
         pi.status = 0x40  # RX_DR already asserted by an earlier frame.
-        def wake(seconds):
+        def deliver(seconds):
             clock.sleep(seconds)
-            pi.payloads.append(b"z" * 32)
-        pi.sleeper = wake
-        with patch("radio_adapter.time.monotonic", clock.now),                 patch("radio_adapter.time.sleep", clock.sleep):
+            if clock.now() >= 0.006 and not pi.payloads:
+                pi.payloads.append(b"z" * 32)  # peer frame lands mid-poll
+        with patch("radio_adapter.time.monotonic", clock.now),                 patch("radio_adapter.time.sleep", deliver):
             with adapter.NrfRadio(pi, FAKE_MODULE, "rx", "250k") as radio:
                 self.assertIn((18, 0), pi.modes)  # IRQ pin is an input.
                 self.assertEqual(radio.receive(0.5), b"z" * 32)
-        self.assertEqual(pi.edge_waits, [(18, 2, 0.02)])  # bounded falling-edge wait
+        self.assertFalse(pi.edge_waits)  # polling: no wait_for_edge call
         self.assertFalse(pi.status & 0x40)  # RX_DR cleared: line re-armed
 
-    def test_receive_timeout_without_irq_edge(self):
+    def test_receive_timeout_polls_without_irq_edge(self):
         pi, clock = FakePi(), Clock()
-        pi.sleeper = clock.sleep  # Line stays dead: bounded waits only.
         with patch("radio_adapter.time.monotonic", clock.now),                 patch("radio_adapter.time.sleep", clock.sleep):
             with adapter.NrfRadio(pi, FAKE_MODULE, "rx", "250k") as radio:
                 self.assertIsNone(radio.receive(0.05))
-        self.assertTrue(pi.edge_waits)
-        self.assertTrue(all(pin == 18 for pin, _, _ in pi.edge_waits))
+        self.assertFalse(pi.edge_waits)  # polling: no wait_for_edge call
         self.assertLess(clock.now(), 0.1)
 
     def test_cleanup_continues_after_power_down_error(self):
