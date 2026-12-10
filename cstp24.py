@@ -194,7 +194,7 @@ def _send_frames(radio, frames):
 def send_session(read_chunk: Callable[[int], bytes], total_chunks: int,
                  file_size: int, file_crc: int, session: int,
                  radio: DuplexRadio, now: Callable[[], float],
-                 algo: int = ALGO_ZLIB) -> dict:
+                 algo: int = ALGO_ZLIB, *, trace=None) -> dict:
     """Send one file from resume point to verified END_ACK; raise otherwise."""
     if algo not in (ALGO_NONE, ALGO_ZLIB):
         raise ValueError("only algo 0 (none) and 1 (zlib) are implemented")
@@ -202,7 +202,7 @@ def send_session(read_chunk: Callable[[int], bytes], total_chunks: int,
     stats = {"chunks": total_chunks, "resumed_from": 0, "data_frames": 0,
              "nacks": 0, "chunk_retries": 0}
 
-    def collect(until):
+    def collect(until, tracing_block0=False):
         while now() < until:
             raw = radio.receive(max(0.0, until - now()))
             if raw is None:
@@ -210,6 +210,9 @@ def send_session(read_chunk: Callable[[int], bytes], total_chunks: int,
             parsed = parse(raw)
             if parsed is not None and parsed[1] == session:
                 return parsed
+            if tracing_block0 and raw and raw[0] == CHUNK_ACK:
+                trace("tx ack rejected", session, 0,
+                      "malformed" if parsed is None else "wrong session {}".format(parsed[1]))
         return None
 
     # Handshake with resume negotiation (spec section 5 step 1).
@@ -266,17 +269,25 @@ def send_session(read_chunk: Callable[[int], bytes], total_chunks: int,
         for _ in range(CHUNK_ATTEMPTS):
             if now() >= deadline:
                 break
+            tracing_block0 = trace is not None and index == 0
+            if tracing_block0:
+                trace("tx block attempt", session, index, stats["chunk_retries"] + 1)
             _send_frames(radio, [start] + data)
             stats["data_frames"] += len(data)
             while now() < deadline:
-                reply = collect(min(deadline, now() + T_ACK_WAIT))
+                reply = collect(min(deadline, now() + T_ACK_WAIT), tracing_block0)
                 if reply is None:
+                    if tracing_block0:
+                        trace("tx ack window expired", session, index)
                     break  # T_ACK_WAIT silence: resend whole chunk.
                 kind, _, sequence, body = reply
                 if kind == CHUNK_ACK:
                     ack_index, status = _BODY[CHUNK_ACK].unpack(body[:5])
                     if ack_index == index and status == 0:
                         acknowledged = True
+                    if tracing_block0:
+                        trace("tx ack accepted" if acknowledged else "tx ack rejected",
+                              session, index, "ack_index={} status={}".format(ack_index, status))
                 elif kind == CHUNK_NACK:
                     nack_index, reason, bitmap = _BODY[CHUNK_NACK].unpack(body[:24])
                     if nack_index != index:
@@ -327,7 +338,7 @@ def receive_session(radio: DuplexRadio, now: Callable[[], float],
                     lookup: Callable[[int, int, int], int],
                     commit: Callable[[int, bytes], None],
                     finalize: Callable[[int], bool],
-                    should_stop: Optional[Callable[[], bool]] = None) -> dict:
+                    should_stop: Optional[Callable[[], bool]] = None, *, trace=None) -> dict:
     """Receive one session; raise SessionError on abort or timeout.
 
     lookup(file_size, file_crc32, total_chunks) -> next_chunk_index (0 = new).
@@ -355,6 +366,15 @@ def receive_session(radio: DuplexRadio, now: Callable[[], float],
     def nack(index: int, reason: int, missing: int, bitmap: bytes):
         radio.send(frame(CHUNK_NACK, session, missing,
                          _BODY[CHUNK_NACK].pack(index, reason, bitmap)))
+
+    def send_chunk_ack(index, count, duplicate=False):
+        tracing = trace is not None and index == 0
+        if tracing:
+            trace("rx ack attempt", session, index, "duplicate" if duplicate else "first")
+        link_ack = radio.send(frame(CHUNK_ACK, session, count,
+                                    _BODY[CHUNK_ACK].pack(index, 0)))
+        if tracing:
+            trace("rx ack send returned", session, index, link_ack)
 
     while now() < deadline:
         if should_stop is not None and should_stop():
@@ -448,8 +468,7 @@ def receive_session(radio: DuplexRadio, now: Callable[[], float],
             count = sequence  # header sequence carries total packet count N
             if index < expect:
                 if last_committed is not None and index == last_committed[0]:
-                    radio.send(frame(CHUNK_ACK, session, last_committed[1],
-                                     _BODY[CHUNK_ACK].pack(index, 0)))
+                    send_chunk_ack(index, last_committed[1], duplicate=True)
                 continue
             expected_raw = min(CHUNK_BYTES, file_size - index * CHUNK_BYTES)
             if index > expect or count > MAX_PACKETS \
@@ -497,7 +516,9 @@ def receive_session(radio: DuplexRadio, now: Callable[[], float],
                 raw_chunk = decompress_chunk(wire, active["flags"] & 1,
                                              active["raw_len"])
                 commit(index, raw_chunk)
-            except (SessionError, zlib.error, OSError):
+            except (SessionError, zlib.error, OSError) as error:
+                if trace is not None and index == 0:
+                    trace("rx block verify/save failed", session, index, type(error).__name__)
                 active = None
                 nack(index, CRC_ERR, MAX_PACKETS, b"\xff" * BITMAP_BYTES)
                 stats["nacks"] += 1
@@ -506,8 +527,9 @@ def receive_session(radio: DuplexRadio, now: Callable[[], float],
             stats["chunks"] += 1
             last_committed = (index, count)
             expect = index + 1
-            radio.send(frame(CHUNK_ACK, session, count,
-                             _BODY[CHUNK_ACK].pack(index, 0)))
+            if trace is not None and index == 0:
+                trace("rx block saved", session, index, len(raw_chunk))
+            send_chunk_ack(index, count)
             continue
 
         if kind == SESSION_END:
