@@ -22,7 +22,7 @@ FLAG_NAME = "nm.flag"
 # From nmp.py: MAX_CHUNKS * CHUNK_SIZE - HEADER.size. Files larger than this are
 # silently truncated by upstream, so the USB flow must reject them instead.
 # tests/test_nm_mode.py asserts this stays in sync with network_mode/nmp.py.
-MAX_FILE = 858
+MAX_FILE = 854
 # Team PCB wiring: CE on BCM25; CSN is the SPIDEV selector 10*bus+CS = 0 (spidev0.0, BCM8).
 CE_BCM = 25
 CSN = 0

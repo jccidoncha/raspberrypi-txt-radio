@@ -15,7 +15,7 @@ ni un selector común de modos. La integración entre repositorios está pendien
 | --- | --- | --- |
 | Programa | `qm_file_sender.py` / `qm_file_receiver.py` | `main.py`, el mismo en todos los nodos |
 | Transferencia | Punto a punto, secuencial | Broadcast con relay y reparación por HAVE |
-| Cabecera de archivo | 8 bytes, longitud y CRC32 `>II` | 6 bytes, longitud y CRC32 `<HI` |
+| Cabecera de archivo | 8 bytes, longitud y CRC32 `>II` | 10 bytes, longitud, CRC32 y HCRC `<HII` |
 | Fragmentos | Hasta 32 bytes, payload dinámico | 27 bytes dentro de tramas estáticas de 32 bytes |
 | Radio | 2 Mbps, dirección `b"Node1"` | 1 Mbps, canal 79, dirección `0x1C9B4E9B1C` |
 | Autoack / retransmisión | Activados, `setRetries(5, 15)` | Desactivados, `set_retries(0, 0)` |
@@ -32,7 +32,8 @@ El `main.py` de esta carpeta ejecuta únicamente Network Mode.
 Se conservan la máquina STOPPED/IDLE/BACKOFF/TX, los bitmaps, R1/R2/R3 y M1/M2/M3 del PDF.
 Los dos temporizadores son backoff (1–16 slots de 2 ms) y petición (150–450 ms).
 Un CRC fallido limpia fragmentos y N y solicita de nuevo; un nodo completo sigue ayudando.
-Los archivos mayores de 858 bytes se truncan con aviso. La escritura parcial opcional no se implementa.
+La cabecera de 10 bytes (LEN, CRC-32 del archivo, HCRC = CRC-32 de LEN y CRC-32) sigue la sección 4.1;
+un fragmento 0 con HCRC erróneo o LEN > 854 se descarta (5.2). Los archivos mayores de 854 bytes se truncan con aviso. La escritura parcial opcional no se implementa.
 
 ## Prueba local sin hardware
 
@@ -55,7 +56,7 @@ Completar no cierra el programa. UDP usa localhost y payloads NMP; no modela alc
 Después de STOP, comprueba los bytes:
 
 ```console
-python -c "from pathlib import Path; assert Path('copia.bin').read_bytes() == Path('entrada.bin').read_bytes()[:858]; print('Copia exacta')"
+python -c "from pathlib import Path; assert Path('copia.bin').read_bytes() == Path('entrada.bin').read_bytes()[:854]; print('Copia exacta')"
 ```
 
 ## Instalación y ejecución en Raspberry Pi
@@ -141,10 +142,10 @@ python -m unittest discover -s tests -t . -v
 ```
 
 Comprobado por software: **22 pruebas NM correctas** y suite QM de **248 casos sin fallos, 1 omitido**
-por no poder crear enlaces simbólicos en este entorno Windows. NM cubre 0/500/858 bytes, truncamiento,
+por no poder crear enlaces simbólicos en este entorno Windows. NM cubre 0/500/854 bytes, truncamiento,
 formato, desorden, duplicados, N tardío, CRC y recuperación, pérdidas, cadena de tres nodos,
 corte/restauración, ayuda de nodos completos y silencio final. El adaptador se prueba con un controlador sustituido.
-También se comprobaron sockets UDP reales para 0/500/858 bytes y truncamiento de 1000 a 858 bytes.
+También se comprobaron sockets UDP reales para 0/500/858 bytes y truncamiento de 1000 a 858 bytes (antes de la corrección HCRC; hoy el máximo es 854).
 
 Queda pendiente:
 

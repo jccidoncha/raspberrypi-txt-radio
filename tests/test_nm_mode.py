@@ -70,7 +70,7 @@ class CommandTests(unittest.TestCase):
             nm_mode.build_command(source=self.home, pa="loud")
 
     def test_max_file_matches_upstream(self):
-        self.assertEqual(nm_mode.MAX_FILE, 858)  # nmp.py: 32*27 - 6
+        self.assertEqual(nm_mode.MAX_FILE, 854)  # nmp.py: 32*27 - 10
 
     def test_max_file_in_sync_with_nmp(self):
         import nmp  # stdlib-only (network_mode is on sys.path via test_nm_upstream)

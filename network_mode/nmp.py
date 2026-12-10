@@ -7,11 +7,13 @@ import time
 import zlib
 from pathlib import Path
 
-HEADER = struct.Struct("<HI")
+# 4.1: LEN (u16), CRC-32 del archivo (u32) y HCRC = CRC-32 de los octetos 0-5 (LEN y CRC-32), todo LE.
+HEADER = struct.Struct("<HII")
+HCRC_SPAN = 6
 FRAME = struct.Struct("<BI27s")
 CHUNK_SIZE = 27
 MAX_CHUNKS = 32
-MAX_FILE = MAX_CHUNKS * CHUNK_SIZE - HEADER.size  # 858 bytes
+MAX_FILE = MAX_CHUNKS * CHUNK_SIZE - HEADER.size  # 854 bytes
 FULL_MASK = (1 << MAX_CHUNKS) - 1
 ZERO_DATA = bytes(CHUNK_SIZE)
 STATUS, DATA = 0x20, 0x40
@@ -24,18 +26,21 @@ GO, STOP, RX, ASK, EXP, DONE = "GO", "STOP", "RX", "ASK", "EXP", "DONE"
 def n_from_header(chunk):
     if len(chunk) != CHUNK_SIZE:
         raise ValueError("Un fragmento debe ocupar 27 bytes")
-    length, _ = HEADER.unpack_from(chunk)
+    length, _, hcrc = HEADER.unpack_from(chunk)
+    if zlib.crc32(chunk[:HCRC_SPAN]) != hcrc:
+        raise ValueError("HCRC incorrecto")  # 5.2: se descarta la trama DATA con SEQ 0
     if length > MAX_FILE:
-        raise ValueError("LEN supera los 858 bytes permitidos")
+        raise ValueError(f"LEN supera los {MAX_FILE} bytes permitidos")
     return (HEADER.size + length + CHUNK_SIZE - 1) // CHUNK_SIZE
 
 
 def fragment(data):
-    """Archivo binario -> cabecera LEN/CRC-32 y fragmentos con relleno cero."""
+    """Archivo binario -> cabecera LEN/CRC-32/HCRC y fragmentos con relleno cero."""
     if len(data) > MAX_FILE:
         logging.warning("Archivo truncado: se usarán solo los primeros %d bytes", MAX_FILE)
         data = data[:MAX_FILE]
-    stream = HEADER.pack(len(data), zlib.crc32(data)) + data
+    head = HEADER.pack(len(data), zlib.crc32(data), 0)[:HCRC_SPAN]
+    stream = HEADER.pack(len(data), zlib.crc32(data), zlib.crc32(head)) + data
     return [stream[i:i + CHUNK_SIZE].ljust(CHUNK_SIZE, b"\0")
             for i in range(0, len(stream), CHUNK_SIZE)]
 
@@ -47,7 +52,7 @@ def reconstruct(chunks):
     n = n_from_header(chunks[0])
     if len(chunks) < n or any(c is None or len(c) != CHUNK_SIZE for c in chunks[:n]):
         raise ValueError("Faltan fragmentos o su tamaño es incorrecto")
-    length, expected_crc = HEADER.unpack_from(chunks[0])
+    length, expected_crc, _ = HEADER.unpack_from(chunks[0])
     data = b"".join(chunks[:n])[HEADER.size:HEADER.size + length]
     if zlib.crc32(data) != expected_crc:
         raise ValueError("CRC-32 incorrecto")
