@@ -15,9 +15,7 @@ from transfer import RATE_CODES
 CE = 25
 IRQ = 18  # nRF24 IRQ on BCM18/physical12 (MTP PCB); active low, RX_DR wake.
 FALLING_EDGE = 2  # pigpio FALLING_EDGE.
-RX_POLL = 0.001  # Receive poll cadence: pigpio 1.78 wait_for_edge only
-# wakes on 50 ms ticks, which breaks 25-500 ms protocol budgets; a 1 ms
-# data_ready poll reacts about 50x faster and does not depend on the IRQ line.
+EDGE_WAIT = 0.02  # Bounded wake: a dead IRQ line degrades to 20 ms polling.
 CHANNEL = 74
 REQUEST_ADDRESS = b"PTX01"
 REPLY_ADDRESS = b"PRX01"
@@ -201,14 +199,14 @@ class NrfRadio:
             for register, value in ((0x00, 0x0c), (0x06, rf_setup),
                                     (0x01, 3), (0x02, 0), (0x1c, 0), (0x1d, 0)):
                 self._write_register(register, value)
-            nrf.set_retransmission(5, 15)  # 1500 us, up to 15 hardware retransmissions.
+            nrf.set_retransmission(5, 2)  # 1500 us, two hardware retransmissions.
             writing, reading = REQUEST_ADDRESS, REPLY_ADDRESS
             if role == "rx":
                 writing, reading = reading, writing
             nrf.open_writing_pipe(writing)
             nrf.open_reading_pipe(1, reading)
             expected = {0x00: 0x0c, 0x01: 3, 0x02: 3, 0x03: 3,
-                        0x04: 0x5f, 0x05: CHANNEL, 0x06: rf_setup,
+                        0x04: 0x52, 0x05: CHANNEL, 0x06: rf_setup,
                         0x11: 32, 0x12: 32, 0x1c: 0, 0x1d: 0}
             for reg, value in expected.items():
                 mask = 0xfe if reg == 0x06 else 0xff  # RF_SETUP bit 0 is obsolete.
@@ -262,42 +260,6 @@ class NrfRadio:
         finally:
             self._restore_rx()
 
-    def send_burst(self, frames):
-        """Back-to-back burst: one RX restore at the end, no per-frame settling.
-
-        Returns one link-ACK boolean per frame (False also when the burst budget
-        expired). Control frames keep using send(); this is for data bursts and
-        repair resends where the peer is already listening.
-        """
-        frames = [bytes(f) for f in frames]
-        for f in frames:
-            if len(f) != 32:
-                raise ValueError("radio requires a fixed 32-byte PT/1 packet")
-        nrf = self.driver
-        results = []
-        try:
-            with self.io.budget(SEND_TIMEOUT * max(1, len(frames))):
-                nrf.flush_tx()
-                for f in frames:
-                    nrf.send(f)
-                    self.io.check()
-                    while True:
-                        status = nrf.get_status()
-                        self.io.check()
-                        if status & 0x10:  # MAX_RT takes precedence over TX_DS.
-                            results.append(False)
-                            nrf.flush_tx()  # Drop the failed payload for the next send.
-                            break
-                        if status & 0x20:
-                            results.append(True)
-                            break
-                        self.io.sleep(0.001)
-        except _DeadlineExpired:
-            results.append(False)
-        finally:
-            self._restore_rx()
-        return results
-
     def _restore_rx(self):
         try:
             with self.io.budget(CLEANUP_TIMEOUT):
@@ -334,11 +296,13 @@ class NrfRadio:
                         self.io.check()
                         recovering = False
                         return payload
-                    # Short data_ready poll: pigpio 1.78 wait_for_edge only wakes
-                    # on 50 ms ticks, so an edge wait here overshoots every reply
-                    # budget (T_GAP 50 ms, T_ACK_WAIT 500 ms). Polling also works
-                    # with the IRQ line unwired or dead.
-                    self.io.sleep(min(self.io.remaining(), RX_POLL))
+                    # Wake on the radio IRQ falling edge (RX_DR) per the spec's
+                    # configuration guidelines, instead of a sleep poll. The wait
+                    # is bounded by EDGE_WAIT: if the line is unwired or dead the
+                    # loop simply degrades to slow polling and the transfer still
+                    # completes through selective retransmission.
+                    self.io.call(self.pi.wait_for_edge, IRQ, self.falling_edge,
+                                 min(self.io.remaining(), EDGE_WAIT))
         except _DeadlineExpired:
             return None
         except OSError:

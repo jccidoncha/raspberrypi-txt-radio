@@ -175,22 +175,6 @@ def init_frame(session: int, algo: int, file_size: int, total_chunks: int,
                                           file_size, total_chunks, file_crc))
 
 
-def _send_frames(radio, frames):
-    """Send a back-to-back run of frames, keeping TX mode when possible.
-
-    Adapters exposing send_burst avoid the per-frame settle/restore cycle of
-    send(); any object with only send() gets one call per frame instead.
-    Returns the adapter's per-frame link ACK list, or None without send_burst.
-    """
-    frames = list(frames)
-    burst = getattr(radio, "send_burst", None)
-    if burst is not None:
-        return burst(frames)
-    for f in frames:
-        radio.send(f)
-    return None
-
-
 def send_session(read_chunk: Callable[[int], bytes], total_chunks: int,
                  file_size: int, file_crc: int, session: int,
                  radio: DuplexRadio, now: Callable[[], float],
@@ -266,7 +250,9 @@ def send_session(read_chunk: Callable[[int], bytes], total_chunks: int,
         for _ in range(CHUNK_ATTEMPTS):
             if now() >= deadline:
                 break
-            _send_frames(radio, [start] + data)
+            radio.send(start)
+            for packet_frame in data:
+                radio.send(packet_frame)
             stats["data_frames"] += len(data)
             while now() < deadline:
                 reply = collect(min(deadline, now() + T_ACK_WAIT))
@@ -285,7 +271,8 @@ def send_session(read_chunk: Callable[[int], bytes], total_chunks: int,
                     if reason == MISSING_PKTS:
                         wanted = [s for s in range(count)
                                   if bitmap[s // 8] >> (s % 8) & 1]
-                        _send_frames(radio, (data[seq] for seq in wanted))
+                        for seq in wanted:
+                            radio.send(data[seq])
                         stats["data_frames"] += len(wanted)
                         continue  # wait again for the verdict
                     break  # CRC_ERR: full clean retransmission

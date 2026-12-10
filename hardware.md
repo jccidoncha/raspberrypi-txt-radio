@@ -26,7 +26,7 @@ not verified ratings or a reviewed power circuit. Do not energize from this list
 | Radio SCK | 23 | BCM11 / SPI0 SCLK |
 | Radio MOSI | 19 | BCM10 / SPI0 MOSI |
 | Radio MISO | 21 | BCM9 / SPI0 MISO |
-| Radio IRQ | 12 | BCM18; wired on the PCB, but receive polls data_ready at 1 ms: pigpio 1.78 edge waits only wake on 50 ms ticks |
+| Radio IRQ | 12 | BCM18; receive wakes on its falling edge (RX_DR) with a bounded 20 ms polling fallback |
 | AMS1117 VIN+ | 2 | Diagram's 5 V rail input |
 | AMS1117 GND | 6 | Common ground, also radio GND |
 | Radio VCC | via regulator | Diagram's fixed 3.3 V VOUT+ |
@@ -46,7 +46,7 @@ table above exactly; differences and additions:
 
 | Signal | Pi physical pin | BCM | Notes |
 | --- | --- | --- | --- |
-| Radio IRQ | 12 | 18 | Wired on the PCB, unused by software: receive polls data_ready at 1 ms (pigpio 1.78 edge waits only wake on 50 ms ticks) |
+| Radio IRQ | 12 | 18 | Wired on the PCB; receive waits on its falling edge (RX_DR), bounded polling fallback |
 | Red LED | 18 | 24 | Discrete LED via 330 ohm on screw terminal J4, cathode to GND |
 | Green LED | 32 | 12 | Same, terminal J5 |
 | Blue LED | 36 | 16 | Same, terminal J5 |
@@ -57,11 +57,10 @@ The PCB also exposes an external 6-pin radio header (J13: MOSI/MISO/SCLK/CE/
 CSN/GND), power test headers and a bridged jumper JP1 connecting the boost
 output to the 5 V rail. `quick_mode.py` and `rgb_test.py` use the BCM numbers
 above. The SWITCH_MODE input is a deliberate follow-up, not wired into the
-code in this revision. Reception polls the radio's data_ready flag at 1 ms and clears RX_DR after
-every payload read; pigpio 1.78 wait_for_edge only wakes on 50 ms ticks, which
-overshoots every protocol budget (T_GAP 50 ms, T_ACK_WAIT 500 ms), so the IRQ
-line stays unwired in software. Polling also works with the line dead or
-unconnected. Poll timing on real hardware is unverified.
+code in this revision. Interrupt-driven reception (added after this PCB was
+adopted) waits on the IRQ falling edge and re-arms the line by clearing RX_DR
+after every payload read; the bounded wait keeps an unwired or dead IRQ line
+working as slow polling. Edge timing on real hardware is unverified.
 
 Radio supply is intended to be **3.3 V**, never the Pi 5 V rail directly. Amplified
 module current, decoupling, regulator stability under load and antenna connection
@@ -134,7 +133,7 @@ Even MIN does not certify amplified-module radiated power.
 Pinned nrf24==2.0.0 and pigpio==1.78, local-only pigpiod at 127.0.0.1:8888.
 SPI0 CE0 at 1 MHz, CE BCM25, channel 74, explicit rate, chip PA selectable (default MIN), two-byte
 hardware CRC, fixed 32-byte payloads. Addresses PTX01 (requests) / PRX01 (replies)
-depend on role. Up to fifteen hardware retransmissions at 1500 us spacing; bounded
+depend on role. Two hardware retransmissions at 1500 us spacing; bounded
 application repairs/deadlines are in README.md. Addresses, SPI speed and retry
 profile are implementation proposals, not owner hardware decisions or measured
 results. The inspected release and nRF24L01+ specification support both rates;
