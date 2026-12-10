@@ -10,7 +10,7 @@ to the repo venv. Quick Mode (CSTP-24) is untouched; the stick decides the mode.
 
 - Put an empty `nm.flag` file at the root of the USB stick. Without it the Pi
   behaves exactly as before (Quick Mode).
-- **TX node**: also put one `.txt` (max **858 bytes**, the NMP-1 limit; larger
+- **TX node**: also put one `.txt` (max **854 bytes**, the NMP-1 limit; larger
   files are rejected instead of silently truncated). Insert the stick: NM
   starts with GO automatically and rebroadcasts until STOP.
 - **RX node(s)**: stick with `nm.flag` and no root `.txt`. The received file is
@@ -23,6 +23,12 @@ to the repo venv. Quick Mode (CSTP-24) is untouched; the stick decides the mode.
   upstream STOP-and-save path.
 - Radio power: `NM_PA=min|low|high|max` in `/etc/pt-radio.env` (default `low`,
   choose per module/antenna).
+
+## Compatibility
+
+Update all NM nodes before a mixed-team test. This version uses the 10-byte
+LEN / CRC-32 / HCRC header and does not interoperate with the old 6-byte header.
+Quick Mode does not use this header.
 
 ## PCB mapping vs upstream defaults
 

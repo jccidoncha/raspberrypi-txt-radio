@@ -106,6 +106,11 @@ class Network:
         return all(n.complete and n.state == IDLE and not n.pending for n in self.nodes)
 
 
+
+def header_with_hcrc(length, crc=0):
+    head = struct.pack("<HI", length, crc)
+    return head + struct.pack("<I", zlib.crc32(head))
+
 def sample(size):
     return bytes(i % 256 for i in range(size))  # Incluye NUL, CR, LF y bytes no UTF-8.
 
@@ -131,13 +136,14 @@ class NMPTests(unittest.TestCase):
     def test_binary_format_and_exact_files(self):
         self.assertEqual(pack_frame(STATUS, 0x12345678), b"\x20\x78\x56\x34\x12" + bytes(27))
         self.assertEqual(pack_frame(DATA, FULL_MASK, 31, b"a" * 27), b"\x5f" + b"\xff" * 4 + b"a" * 27)
-        for size, n in ((0, 1), (500, 19), (858, 32)):
+        for size, n in ((0, 1), (500, 19), (854, 32)):
             with self.subTest(size=size):
                 data = sample(size)
                 chunks = fragment(data)
                 self.assertEqual(len(chunks), n)
-                self.assertEqual(chunks[0][:6], struct.pack("<HI", size, zlib.crc32(data)))
-                self.assertEqual(b"".join(chunks)[6 + size:], bytes(n * 27 - 6 - size))
+                head = struct.pack("<HI", size, zlib.crc32(data))
+                self.assertEqual(chunks[0][:10], head + struct.pack("<I", zlib.crc32(head)))
+                self.assertEqual(b"".join(chunks)[10 + size:], bytes(n * 27 - 10 - size))
                 self.assertEqual(reconstruct(chunks), data)
                 node, _, _ = self.make_node()
                 self.receive(node, data)
@@ -145,10 +151,38 @@ class NMPTests(unittest.TestCase):
                 self.assertIsNone(node.ask_at)
                 self.assertEqual(reconstruct(node.chunks), data)
 
+    def test_nmp1_stream_header_vectors(self):
+        # NMP-1 4.1/5.1: cabecera de 10 octetos LEN | CRC-32 | HCRC (CRC-32 de los octetos 0-5), LE.
+        self.assertEqual(fragment(b"")[0], bytes.fromhex("0000" "00000000" "a3a1c2b1") + bytes(17))
+        self.assertEqual(
+            pack_frame(DATA, 1, 0, fragment(b"123456789")[0]),
+            bytes.fromhex("4001000000" "0900" "2639f4cb" "17e14844" "313233343536373839") + bytes(8))
+        self.assertEqual(MAX_FILE, 854)
+        self.assertEqual([len(fragment(sample(size))) for size in (17, 18, 44, 45)], [1, 2, 2, 3])
+
+    def test_chunk0_with_bad_hcrc_is_discarded(self):
+        # 5.2: una trama DATA con SEQ 0 y HCRC erróneo se descarta entera (HAVE incluido).
+        data = sample(500)
+        chunk0 = fragment(data)[0]
+        for octet in range(10):
+            damaged = bytearray(chunk0)
+            damaged[octet] ^= 0x01
+            with self.subTest(octet=octet):
+                self.assertIsNone(unpack_frame(pack_frame(DATA, FULL_MASK, 0, bytes(damaged))))
+        old_format = struct.pack("<HI", len(data), zlib.crc32(data)) + data[:21]  # cabecera de 6 octetos
+        self.assertIsNone(unpack_frame(pack_frame(DATA, 1, 0, old_format)))
+        node, _, _ = self.make_node()
+        before = self.snapshot(node)
+        self.assertFalse(node.handle(RX, pack_frame(DATA, 1, 0, old_format), at=0.1))
+        self.assertEqual(self.snapshot(node), before)
+        self.receive(node, data)
+        self.assertTrue(node.complete)
+        self.assertEqual(reconstruct(node.chunks), data)
+
     def test_truncation(self):
         with self.assertLogs(level="WARNING") as messages:
             chunks = fragment(sample(1000))
-        self.assertIn("858", messages.output[0])
+        self.assertIn("854", messages.output[0])
         self.assertEqual(reconstruct(chunks), sample(1000)[:MAX_FILE])
 
     def test_out_of_order_and_late_n_discards_out_of_range_storage(self):
@@ -188,7 +222,7 @@ class NMPTests(unittest.TestCase):
         invalid = [None, "not bytes", b"", bytes(31), bytes(33)]
         invalid += [FRAME.pack(tag, FULL_MASK, bytes(27)) for tag in (0, 0x60, 0x80, 0xA0, 0xC0, 0xE0)]
         invalid += [pack_frame(DATA, FULL_MASK, 2, bytes(27)),
-                    pack_frame(DATA, 1, 0, struct.pack("<HI", 859, 0) + bytes(21))]
+                    pack_frame(DATA, 1, 0, header_with_hcrc(855) + bytes(17))]
         before = self.snapshot(node)
         for payload in invalid:
             with self.subTest(payload=payload):
@@ -319,7 +353,7 @@ class NMPTests(unittest.TestCase):
             self.assertEqual(output.read_bytes(), sample(500))
 
     def test_three_node_chain_and_quiescence(self):
-        for size in (0, 500, 858):
+        for size in (0, 500, 854):
             with self.subTest(size=size):
                 network = Network(sample(size))
                 self.assertNotIn((0, 2), network.links)
@@ -344,7 +378,7 @@ class NMPTests(unittest.TestCase):
         self.assertEqual(reconstruct(network.nodes[1].chunks), sample(500))
 
     def test_link_cut_restoration_and_complete_nodes_helping(self):
-        network = Network(sample(858))
+        network = Network(sample(854))
         network.until(lambda: network.nodes[2].have.bit_count() >= 3)
         network.links.remove((1, 2))
         network.until(lambda: network.nodes[1].complete)
@@ -356,7 +390,7 @@ class NMPTests(unittest.TestCase):
         network.links.add((1, 2))
         network.until(network.quiet)
         self.assertTrue(any(f[0] & 0xE0 == DATA for f in network.radios[1].sent[sent_before:]))
-        self.assertEqual(reconstruct(network.nodes[2].chunks), sample(858))
+        self.assertEqual(reconstruct(network.nodes[2].chunks), sample(854))
 
     def test_corrupted_chunk_in_chain_is_recovered_from_origin(self):
         network = Network(sample(500))
