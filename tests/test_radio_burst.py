@@ -6,6 +6,7 @@ import unittest
 from unittest.mock import patch
 
 import cstp24 as c
+import quick_mode
 import radio_adapter as adapter
 
 from test_radio import FakePi, FAKE_MODULE, Clock
@@ -92,6 +93,54 @@ class BurstTests(unittest.TestCase):
         result = c._send_frames(radio, [b"a" * 32, b"b" * 32, b"c" * 32])
         self.assertEqual(len(radio.sends), 3)
         self.assertIsNone(result)
+
+
+class QuickModeBurstTests(unittest.TestCase):
+    """The real TX path wraps the radio: CstpTxRadio(PadRadio(NrfRadio))."""
+
+    class BurstFake:
+        def __init__(self):
+            self.bursts = []
+        def send_burst(self, frames):
+            frames = list(frames)
+            self.bursts.append(frames)
+            return [True] * len(frames)
+
+    class SendOnlyFake:
+        def __init__(self):
+            self.sends = []
+        def send(self, frame):
+            self.sends.append(frame)
+            return True
+
+    class Ui:
+        def __init__(self):
+            self.pulses = 0
+        def pulse_activity(self):
+            self.pulses += 1
+
+    def test_quick_mode_tx_chain_uses_one_padded_burst(self):
+        inner = self.BurstFake()
+        ui = self.Ui()
+        radio = quick_mode.CstpTxRadio(quick_mode.PadRadio(inner), ui=ui)
+        # 25-byte control frame plus two short data frames, as cstp24 sends.
+        acks = c._send_frames(radio, [b"s" * 25, b"d" * 27, b"e" * 27])
+        self.assertEqual(len(inner.bursts), 1)  # a single burst, not 3 sends
+        self.assertEqual([len(f) for f in inner.bursts[0]], [32, 32, 32])
+        self.assertEqual(acks, [True, True, True])
+        self.assertEqual(ui.pulses, 3)
+
+    def test_quick_mode_tx_chain_falls_back_per_frame(self):
+        inner = self.SendOnlyFake()
+        radio = quick_mode.CstpTxRadio(quick_mode.PadRadio(inner))
+        acks = c._send_frames(radio, [b"s" * 25, b"d" * 27])
+        self.assertEqual([len(f) for f in inner.sends], [32, 32])
+        self.assertEqual(acks, [True, True])
+
+    def test_pad_radio_burst_rejects_oversized_frames(self):
+        radio = quick_mode.PadRadio(self.BurstFake())
+        with self.assertRaises(ValueError):
+            radio.send_burst([b"x" * 33])
 
 
 if __name__ == "__main__":
