@@ -3,6 +3,7 @@ import argparse
 import importlib
 from importlib import metadata
 from contextlib import contextmanager, nullcontext
+from collections import deque
 import fcntl
 import json
 import os
@@ -743,13 +744,33 @@ class CstpReceiverFiles:
         return True
 
 
+@contextmanager
+def cstp_block_trace(enabled):
+    """Keep block-zero diagnostics off the radio I/O path until close."""
+    if not enabled:
+        yield None
+        return
+    events = deque(maxlen=256)
+
+    def record(event, session, index, detail=None):
+        events.append((time.monotonic(), event, session, index, detail))
+
+    try:
+        yield record
+    finally:
+        for timestamp, event, session, index, detail in events:
+            console("CSTP-24 block trace t={:.3f} {} session={} block={} detail={}".format(
+                timestamp, event, session, index, detail))
+
+
 def perform_transfer_cstp24(args, content, output, open_radio, ui):
     if ui is not None:
         ui.color((0, 0, 1))
     console("Opening {} radio: channel74 rate={} PA={} (CSTP-24)".format(
         args.role.upper(), args.rate, args.pa.upper()))
     session = int.from_bytes(os.urandom(2), "little") or 1
-    with open_radio(args.role, args.rate, args.hardware_checked, args.pa) as radio:
+    with cstp_block_trace(args.debug) as trace, \
+            open_radio(args.role, args.rate, args.hardware_checked, args.pa) as radio:
         padded = PadRadio(radio)
         if args.role == "tx":
             total = (len(content) + cstp24.CHUNK_BYTES - 1) // cstp24.CHUNK_BYTES
@@ -759,7 +780,7 @@ def perform_transfer_cstp24(args, content, output, open_radio, ui):
             stats = cstp24.send_session(
                 lambda i: content[i * cstp24.CHUNK_BYTES:(i + 1) * cstp24.CHUNK_BYTES],
                 total, len(content), cstp24.crc32(content), session,
-                observed, time.monotonic)
+                observed, time.monotonic, trace=trace)
             report = {"mode": "tx", "protocol": "CSTP-24", "bytes": len(content),
                       "chunks": stats["chunks"], "resumed_from": stats["resumed_from"],
                       "data_frames": stats["data_frames"], "nacks": stats["nacks"],
@@ -775,7 +796,7 @@ def perform_transfer_cstp24(args, content, output, open_radio, ui):
                 stats = cstp24.receive_session(
                     observed_rx, time.monotonic, files.lookup, files.commit,
                     files.finalize,
-                    should_stop=ui.stop_requested if ui is not None else None)
+                    should_stop=ui.stop_requested if ui is not None else None, trace=trace)
             report = {"mode": "rx", "protocol": "CSTP-24",
                       "bytes": files.saved_bytes, "chunks": stats["chunks"],
                       "resumed_from": stats["resumed_from"], "nacks": stats["nacks"],
