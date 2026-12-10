@@ -94,19 +94,19 @@ class DeadlineBudgetTests(unittest.TestCase):
                 io.pi.sl.s.recv(4)
         self.assertTrue(io.broken)
 
-    def test_rx_gap_wait_overshoot_is_routine(self):
-        """Field failure shape: T_GAP budget (5 ms) with pigpio's 50 ms
-        wait_for_edge step; the transfer must degrade to a routine timeout,
-        not a dead radio."""
+    def test_rx_gap_poll_stays_within_budget(self):
+        """Fixed field failure shape: receive now polls in RX_POLL steps
+        instead of one 50 ms wait_for_edge tick, so a T_GAP budget (5 ms)
+        expires as a routine deadline inside the poll, not a dead radio."""
         io = make_io()
         with self.assertRaises(ra._DeadlineExpired):
             with io.budget(0.005):  # cstp24 T_GAP
                 try:
-                    io.call(io.pi.wait_for_edge, ra.IRQ, 1,
-                            min(io.remaining(), ra.EDGE_WAIT))
+                    while True:
+                        io.sleep(min(io.remaining(), ra.RX_POLL))
                 except ra._DeadlineExpired:
-                    pass  # the 50 ms wait overshot the 5 ms budget
-                io.pi.sl.s.sendall(b"cmd")  # next SPI poll after the wait
+                    pass  # routine poll expiry at the deadline
+                io.pi.sl.s.sendall(b"cmd")  # stream still consistent
         self.assertFalse(io.broken)
 
     def test_genuine_mid_reply_timeout_still_poisons(self):
