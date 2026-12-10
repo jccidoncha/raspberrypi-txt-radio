@@ -598,17 +598,6 @@ class PadRadio:
             raise ValueError("CSTP-24 frame exceeds 32 bytes")
         return self.radio.send(frame.ljust(32, b"\0"))
 
-    def send_burst(self, frames):
-        frames = list(frames)
-        for frame in frames:
-            if len(frame) > 32:
-                raise ValueError("CSTP-24 frame exceeds 32 bytes")
-        padded = [frame.ljust(32, b"\0") for frame in frames]
-        burst = getattr(self.radio, "send_burst", None)
-        if burst is not None:
-            return burst(padded)
-        return [self.radio.send(frame) for frame in padded]
-
     def receive(self, timeout):
         return self.radio.receive(timeout)
 
@@ -631,21 +620,6 @@ class CstpTxRadio:
             console("TX CSTP-24 frame {} bytes link-ACK={}".format(
                 len(frame), bool(ack)))
         return ack
-
-    def send_burst(self, frames):
-        frames = list(frames)
-        burst = getattr(self.radio, "send_burst", None)
-        acks = (burst(frames) if burst is not None
-                else [self.radio.send(frame) for frame in frames])
-        acks = list(acks) if acks is not None else []
-        if self.ui is not None:
-            for ack in acks:
-                if ack:
-                    self.ui.pulse_activity()
-        if self.debug:
-            console("TX CSTP-24 burst {} frames link-ACKs={}".format(
-                len(frames), sum(1 for ack in acks if ack)))
-        return acks
 
     def receive(self, timeout):
         frame = self.radio.receive(timeout)
