@@ -60,6 +60,7 @@ ABORT_CANCEL = 4
 
 # Timing (spec sections 5, 6 and 8), overridable by the caller for field use.
 T_ACK_WAIT = 0.5      # reverse-channel wait after a burst
+RETRY_START_ACK_WAIT = 0.025  # retry-only RX window before re-sending DATA
 T_GAP = 0.05           # spec idle-gap arming the proactive-NACK watchdog
 T_SESSION_DEAD = 5.0    # inactivity that returns the receiver to IDLE
 # Host-chosen margin over the spec's T_GAP before the receiver actually
@@ -266,13 +267,41 @@ def send_session(read_chunk: Callable[[int], bytes], total_chunks: int,
                       wire[seq * BODY_BYTES:(seq + 1) * BODY_BYTES])
                 for seq in range(count)]
         acknowledged = False
-        for _ in range(CHUNK_ATTEMPTS):
+        for attempt in range(CHUNK_ATTEMPTS):
             if now() >= deadline:
                 break
             tracing_block0 = trace is not None and index == 0
             if tracing_block0:
                 trace("tx block attempt", session, index, stats["chunk_retries"] + 1)
-            _send_frames(radio, [start] + data)
+            if attempt and getattr(radio, "send_burst", None) is not None:
+                # An RX that already committed this block answers a duplicate
+                # START immediately. Listen before going back to TX for DATA.
+                radio.send(start)
+                until = min(deadline, now() + RETRY_START_ACK_WAIT)
+                while now() < until:
+                    early = collect(until, tracing_block0)
+                    if early is None:
+                        break
+                    kind, _, _, body = early
+                    if kind == SESSION_ABORT:
+                        _abort(radio, session, ABORT_CANCEL)
+                        raise SessionError("peer aborted mid-chunk")
+                    if kind == CHUNK_ACK:
+                        ack_index, status = _BODY[CHUNK_ACK].unpack(body[:5])
+                        acknowledged = ack_index == index and status == 0
+                        if tracing_block0:
+                            trace("tx ack accepted" if acknowledged else "tx ack rejected",
+                                  session, index, "ack_index={} status={} after retry START".format(
+                                      ack_index, status))
+                        if acknowledged:
+                            break
+                if acknowledged:
+                    break
+                if now() >= deadline:
+                    break
+                _send_frames(radio, data)
+            else:
+                _send_frames(radio, [start] + data)
             stats["data_frames"] += len(data)
             while now() < deadline:
                 reply = collect(min(deadline, now() + T_ACK_WAIT), tracing_block0)
